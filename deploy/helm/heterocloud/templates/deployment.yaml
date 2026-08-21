@@ -74,6 +74,12 @@ spec:
             - --flow-public-endpoints={{ join "," (required "flowPublicEndpoints is required" .Values.flowPublicEndpoints) }}
             - --flow-internal-endpoint={{ required "flowInternalEndpoint is required" .Values.flowInternalEndpoint }}
             - --flash-internal-endpoint={{ required "flashExec.endpoint is required" .Values.flashExec.endpoint }}
+            {{- if .Values.registry.enabled }}
+            - --registry-internal-endpoint={{ required "registry.internalEndpoint is required" .Values.registry.internalEndpoint }}
+            - --registry-public-endpoint={{ required "registry.publicEndpoint is required" .Values.registry.publicEndpoint }}
+            - --registry-admin-username={{ required "registry.adminUsername is required" .Values.registry.adminUsername }}
+            - --registry-admin-password-file=/var/run/secrets/registry/admin-password
+            {{- end }}
             - --provider-signing-key-file=/var/run/secrets/provider/ed25519-private.pem
             - --provider-issuer={{ .Values.flashExec.providerIssuer }}
             - --flash-audience={{ .Values.flashExec.audience }}
@@ -144,6 +150,11 @@ spec:
             - name: provider
               mountPath: /var/run/secrets/provider
               readOnly: true
+            {{- if .Values.registry.enabled }}
+            - name: registry
+              mountPath: /var/run/secrets/registry
+              readOnly: true
+            {{- end }}
             {{- if .Values.oidc.enabled }}
             - name: oidc
               mountPath: /var/run/secrets/oidc
@@ -183,6 +194,15 @@ spec:
             items:
               - key: {{ .Values.secrets.providerSigningKeyKey }}
                 path: ed25519-private.pem
+        {{- if .Values.registry.enabled }}
+        - name: registry
+          secret:
+            secretName: {{ required "registry.adminSecretName is required" .Values.registry.adminSecretName }}
+            defaultMode: 0400
+            items:
+              - key: {{ required "registry.adminPasswordKey is required" .Values.registry.adminPasswordKey }}
+                path: admin-password
+        {{- end }}
         {{- if .Values.oidc.enabled }}
         - name: oidc
           secret:
