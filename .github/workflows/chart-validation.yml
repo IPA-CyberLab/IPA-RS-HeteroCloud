@@ -5,12 +5,12 @@ on:
     branches: [master]
     paths:
       - deploy/helm/heterocloud/**
-      - deploy/environments/heteronet/values.yaml
+
       - .github/workflows/chart-validation.yml
   pull_request:
     paths:
       - deploy/helm/heterocloud/**
-      - deploy/environments/heteronet/values.yaml
+
       - .github/workflows/chart-validation.yml
 
 permissions:
@@ -27,5 +27,5 @@ jobs:
       - uses: azure/setup-helm@v5
       - run: python3 -m pip install -r deploy/helm/heterocloud/tests/requirements.txt
       - run: python3 -B -m unittest discover -s deploy/helm/heterocloud/tests -p 'test_*.py'
-      - run: helm lint deploy/helm/heterocloud -f deploy/environments/heteronet/values.yaml
-      - run: helm template heterocloud deploy/helm/heterocloud -f deploy/environments/heteronet/values.yaml >/tmp/heterocloud.yaml
+      - run: helm lint deploy/helm/heterocloud
+      - run: helm template heterocloud deploy/helm/heterocloud >/tmp/heterocloud.yaml

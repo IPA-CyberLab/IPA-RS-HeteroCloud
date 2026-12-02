@@ -1048,9 +1048,11 @@ mod tests {
         assert!(output.contains("cloud-a.hc.example.com.\t60\tIN\tA\t192.0.2.10"));
         assert!(output.contains("flow.hc.example.com.\t60\tIN\tA\t192.0.2.10"));
         assert!(output.contains("registry.hc.example.com.\t60\tIN\tA\t192.0.2.10"));
-        assert!(output.contains(
-            "; heterocloud dns verify --domain hc.example.com --public-ip 192.0.2.10"
-        ));
+        assert!(
+            output.contains(
+                "; heterocloud dns verify --domain hc.example.com --public-ip 192.0.2.10"
+            )
+        );
         Ok(())
     }
 

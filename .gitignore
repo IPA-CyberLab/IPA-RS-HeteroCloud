@@ -9,3 +9,16 @@
 /.vscode/
 *.log
 __pycache__/
+
+# Private deployment inputs
+/deploy/environments/
+/deploy/coder/
+/docs/incidents/
+/docs/verification/
+/*.tfstate*
+*.tfplan
+*.tfvars
+*.kubeconfig
+.key
+values.private.yaml
+deployment-values.yaml

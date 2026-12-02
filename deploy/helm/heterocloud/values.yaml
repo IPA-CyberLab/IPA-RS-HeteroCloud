@@ -150,7 +150,7 @@ ownerConsole:
 registry:
   enabled: false
   internalEndpoint: http://harbor-core.heterocloud-registry.svc.cluster.local/
-  publicEndpoint: https://registry.heterocloud.example.com
+  publicEndpoint: ""
   adminUsername: admin
   adminSecretName: heterocloud-registry-admin
   adminPasswordKey: HARBOR_ADMIN_PASSWORD

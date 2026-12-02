@@ -149,7 +149,7 @@ class SchedulingTests(unittest.TestCase):
     def test_deployment_update_policy_has_only_explicit_workspace_ids(self):
         import json
         policy = json.loads((Path(__file__).resolve().parents[2]
-                             / "deploy/coder/scheduling.json").read_text())
+                             / "examples/coder/scheduling.json").read_text())
         client = Client()
         client.workspaces[2]["id"] = "113cd3bd-9242-45d6-9d20-d1e1b7e1723e"
         module.reconcile(client, "template", policy, apply=False)

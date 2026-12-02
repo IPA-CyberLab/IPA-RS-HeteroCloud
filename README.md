@@ -400,3 +400,7 @@ FlashタスクIAM: [ロールの設定と自動認証](docs/iam/workload-identit
 ロードバランサー認証: [認証なし／OIDCの設定](docs/networking/load-balancer-oidc.md)
 
 Flash 永続ディスク: [ユーザーによるバックアップと復元](docs/flash-backups.md)
+
+## Deployment configuration
+
+Keep production endpoints, host inventories, runtime values, and incident evidence in access-controlled deployment storage. Supply installation-specific settings through environment variables or a private Helm values file. Public examples use documentation addresses.
