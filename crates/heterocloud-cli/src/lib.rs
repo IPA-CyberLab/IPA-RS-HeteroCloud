@@ -964,10 +964,7 @@ mod tests {
         }"#;
         assert_eq!(
             public_addresses_from_service_json(input)?,
-            vec![
-                Ipv4Addr::new(163, 220, 236, 51),
-                Ipv4Addr::new(163, 220, 236, 53)
-            ]
+            vec![Ipv4Addr::new(192, 0, 2, 10), Ipv4Addr::new(192, 0, 2, 12)]
         );
         Ok(())
     }
@@ -1060,7 +1057,7 @@ mod tests {
 
     #[test]
     fn zone_output_is_ready_for_bulk_import() -> Result<(), Box<dyn std::error::Error>> {
-        let addresses = vec![Ipv4Addr::new(163, 220, 236, 51)];
+        let addresses = vec![Ipv4Addr::new(192, 0, 2, 10)];
         let records = build_records("hc.example.com", &addresses, 60);
         let output = render_records(&records, OutputFormat::Zone, "hc.example.com", &addresses)?;
         assert!(output.contains("cloud-a.hc.example.com.\t60\tIN\tA\t192.0.2.10"));
