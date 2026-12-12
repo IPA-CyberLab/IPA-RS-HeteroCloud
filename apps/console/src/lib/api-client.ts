@@ -703,6 +703,12 @@ export class HeteroCloudApiClient {
   };
 
   readonly vpc = {
+    checkReachability: (org: string, id: string, query: import("./api-types").VpcReachabilityQuery) =>
+      this.request<import("./api-types").VpcReachabilityResult>(
+        organizationPath(org, `vpc/networks/${encodeURIComponent(id)}/reachability`) +
+          queryString({ ...query }),
+        { cache: "no-store" },
+      ),
     list: (org: string, signal?: AbortSignal) => this.request<CollectionResponse<VpcNetwork>>(organizationPath(org,"vpc/networks"), {signal}),
     create: (org: string, input: {project_id: string; name: string; spec: VpcSpec}) => this.request<VpcNetwork>(organizationPath(org,"vpc/networks"), {method:"POST",body:input}),
     get: (org: string, id: string, signal?: AbortSignal) => this.request<VpcNetwork>(organizationPath(org,`vpc/networks/${encodeURIComponent(id)}`), {signal}),

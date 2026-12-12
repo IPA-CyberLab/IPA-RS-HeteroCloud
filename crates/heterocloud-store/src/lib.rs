@@ -4125,6 +4125,25 @@ impl Store {
         .transpose()
     }
 
+    pub async fn service_instances_by_ids(
+        &self,
+        organization_id: OrganizationId,
+        ids: &[Uuid],
+    ) -> Result<Vec<ServiceInstance>, StoreError> {
+        sqlx::query_as::<_, ServiceRow>(
+            "SELECT id, organization_id, project_id, provider, name, generation,
+                    state, spec, status, created_at, updated_at
+             FROM service_instances WHERE organization_id = $1 AND id = ANY($2)",
+        )
+        .bind(organization_id.0)
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .map(ServiceInstance::try_from)
+        .collect()
+    }
+
     pub async fn mark_service_instance_ready(
         &self,
         id: ServiceInstanceId,

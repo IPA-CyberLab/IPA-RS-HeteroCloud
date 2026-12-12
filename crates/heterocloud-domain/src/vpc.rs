@@ -66,6 +66,33 @@ pub struct FlashVpcAttachment {
     pub private_name: Option<String>,
 }
 
+impl VpcRule {
+    pub fn allows_connection(
+        &self,
+        source: Uuid,
+        source_groups: &[String],
+        destination: Uuid,
+        destination_groups: &[String],
+        protocol: FlashProtocol,
+        port: u16,
+    ) -> bool {
+        self.protocol == protocol
+            && (self.port..=self.end_port.unwrap_or(self.port)).contains(&port)
+            && self.source.matches(source, source_groups)
+            && self.destination.matches(destination, destination_groups)
+    }
+}
+
+impl VpcPeer {
+    fn matches(&self, service_id: Uuid, groups: &[String]) -> bool {
+        match self {
+            Self::All => true,
+            Self::Service { service_id: peer } => *peer == service_id,
+            Self::SecurityGroup { name } => groups.contains(name),
+        }
+    }
+}
+
 pub fn default_security_groups() -> Vec<String> {
     vec!["default".into()]
 }

@@ -117,7 +117,7 @@ pub enum TopLevelCommand {
     /// Manage Flash gVisor container services.
     Flash(FlashArgs),
     /// Manage private networks, connection rules and outbound NAT.
-    Vpc(ServiceArgs),
+    Vpc(services::VpcArgs),
     /// Manage Syouyu S3-compatible buckets.
     Syouyu(ServiceArgs),
 }
@@ -488,7 +488,7 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
                 allow_insecure_http,
                 output,
             )?;
-            services::execute(services::ServiceKind::Vpc, args, settings).await
+            services::execute_vpc(args, settings).await
         }
         TopLevelCommand::Syouyu(args) => {
             let settings = service_api_settings(

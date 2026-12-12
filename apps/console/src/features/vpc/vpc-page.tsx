@@ -22,6 +22,7 @@ import { useActiveOrganization } from "@/features/organizations/organization-con
 import { api, getApiErrorMessage } from "@/lib/api-client";
 import type { VpcNetwork, VpcPeer, VpcRule, VpcSpec } from "@/lib/api-types";
 import { vpcsQueryOptions, flashServicesQueryOptions } from "@/lib/queries";
+import { VpcReachabilityDialog } from "./vpc-reachability-dialog";
 import "./vpc-page.css";
 
 const initial: VpcSpec = {
@@ -85,6 +86,8 @@ export function VpcPage() {
   const cache = useQueryClient();
   const [edit, setEdit] = useState<VpcNetwork | "new" | null>(null);
   const [deleting, setDeleting] = useState<VpcNetwork | null>(null);
+  const [diagnosticId, setDiagnosticId] = useState<string | null>(null);
+  const diagnostic = networks.data?.items.find((network) => network.id === diagnosticId);
   const [name, setName] = useState("");
   const [project, setProject] = useState("");
   const [spec, setSpec] = useState<VpcSpec>(initial);
@@ -241,6 +244,13 @@ export function VpcPage() {
                   <SpaceBetween direction="horizontal" size="xs">
                     <Button formAction="none" onClick={() => open(v)}>
                       編集
+                    </Button>
+                    <Button
+                      formAction="none"
+                      disabled={!attached.length || v.state === "deleting"}
+                      onClick={() => setDiagnosticId(v.id)}
+                    >
+                      到達性を診断
                     </Button>
                     <Button
                       formAction="none"
@@ -408,6 +418,17 @@ export function VpcPage() {
           </Container>
         );
       })}
+      {diagnostic && (
+        <VpcReachabilityDialog
+          key={`${org}/${diagnostic.id}`}
+          organizationId={org}
+          network={diagnostic}
+          services={(services.data?.items ?? []).filter(
+            (service) => service.spec.network?.vpc_id === diagnostic.id && service.state !== "deleting",
+          )}
+          onDismiss={() => setDiagnosticId(null)}
+        />
+      )}
       <Modal
         visible={edit !== null}
         onDismiss={() => setEdit(null)}

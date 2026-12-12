@@ -672,12 +672,149 @@ async fn flash_stop_start_is_scoped_idempotent_and_preserves_configuration()
         .begin_delete_service_instance(org, instance.id, "flash", membership.principal_id)
         .await?;
     assert_eq!(
-        app(state, None)
+        app(state.clone(), None)
             .oneshot(post(format!("{path}/stop"), Some(key))?)
             .await?
             .status(),
         StatusCode::CONFLICT
     );
     assert_eq!(stored.name, "workspace");
+    check_vpc_reachability(state, org, project.id, membership.principal_id, key).await?;
+    Ok(())
+}
+
+async fn check_vpc_reachability(
+    state: Arc<AppState>,
+    org: OrganizationId,
+    project: ProjectId,
+    principal: heterocloud_domain::PrincipalId,
+    flash_only_key: &str,
+) -> Result<(), Box<dyn Error>> {
+    let vpc = state.store.create_service_instance(org, project, principal, "vpc", "diagnostic",
+        json!({
+            "region": "test", "security_groups": ["client", "server"],
+            "rules": [
+                {"source":{"type":"security_group","name":"client"}, "destination":{"type":"security_group","name":"server"},
+                 "protocol":"tcp", "port":8080, "end_port":8081}
+            ]
+        }),
+    ).await?;
+    let flash_spec = |group: &str| {
+        json!({
+            "region":"test", "image":"example/app:v1", "replicas":1,
+            "cpu_millis":100, "memory_mib":64, "ephemeral_storage_gib":1,
+            "ports":[{"name":"app", "protocol":"tcp", "container_port":8080}],
+            "exposure":{"type":"internal","traffic_mode":"forwarded"},
+            "network":{"vpc_id":vpc.id, "security_groups":[group]},
+            "env":{}, "command":[], "args":[], "metadata":{}
+        })
+    };
+    let source = state
+        .store
+        .create_service_instance(
+            org,
+            project,
+            principal,
+            "flash",
+            "client",
+            flash_spec("client"),
+        )
+        .await?;
+    let destination = state
+        .store
+        .create_service_instance(
+            org,
+            project,
+            principal,
+            "flash",
+            "server",
+            flash_spec("server"),
+        )
+        .await?;
+    let path = format!(
+        "/api/v1/organizations/{org}/vpc/networks/{}/reachability",
+        vpc.id
+    );
+    let url = |from, to, port| {
+        format!(
+            "{path}?source_service_id={from}&destination_service_id={to}&protocol=tcp&port={port}"
+        )
+    };
+    let request_count: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox_events")
+        .fetch_one(state.store.pool())
+        .await?;
+    for (from, to, port, reason) in [
+        (source.id, destination.id, 8080, "matching_rule"),
+        (destination.id, source.id, 8080, "no_matching_rule"),
+        (source.id, destination.id, 8081, "port_not_declared"),
+    ] {
+        let response = app(state.clone(), None)
+            .oneshot(
+                Request::get(url(from, to, port))
+                    .header(header::COOKIE, "hc_session=lifecycle-session")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 2048).await?)?;
+        assert_eq!(value["reason"], reason);
+        assert_eq!(value["allowed"], reason == "matching_rule");
+        assert_eq!(value["vpc_generation"], vpc.generation);
+        if reason == "matching_rule" {
+            assert_eq!(value["matched_rule_numbers"], json!([1]));
+        }
+    }
+    let forbidden = app(state.clone(), None)
+        .oneshot(
+            Request::get(url(source.id, destination.id, 8080))
+                .header(header::AUTHORIZATION, format!("Bearer {flash_only_key}"))
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+    let viewer = state
+        .store
+        .create_service_account(org, "diagnostic-viewer")
+        .await?;
+    let policy: PolicyDocument = serde_json::from_value(json!({
+        "version": "2026-07-31",
+        "statements": [
+            {"effect":"Allow","actions":["vpc:GetNetwork"],"resources":[format!("hc:org:{org}:vpc/network/{}", vpc.id)]},
+            {"effect":"Allow","actions":["flash:GetInstance"],"resources":[format!("hc:org:{org}:flash/instance/{}", source.id)]}
+        ]
+    }))?;
+    let policy = state
+        .store
+        .create_policy(org, "Restricted diagnostic", &policy, &semantics_digest())
+        .await?;
+    state
+        .store
+        .create_binding(org, viewer.id, policy.id)
+        .await?;
+    let viewer_key = "hc_9abcdef012345678_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG";
+    state
+        .store
+        .create_api_key(
+            org,
+            viewer.id,
+            "diagnostic",
+            "9abcdef012345678",
+            &token_hash(viewer_key),
+            None,
+        )
+        .await?;
+    let denied_destination = app(state.clone(), None)
+        .oneshot(
+            Request::get(url(source.id, destination.id, 8080))
+                .header(header::AUTHORIZATION, format!("Bearer {viewer_key}"))
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(denied_destination.status(), StatusCode::FORBIDDEN);
+    let new_request_count: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox_events")
+        .fetch_one(state.store.pool())
+        .await?;
+    assert_eq!(request_count, new_request_count);
     Ok(())
 }

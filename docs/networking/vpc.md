@@ -26,6 +26,26 @@ heterocloud flash create --file child.json
 
 内部接続先はFlashの `status.private_endpoints`（保存済みの応答では `status.status.private_endpoints`）とコンソールの「VPCのプライベート接続」に表示されます。ポートはコンテナポートです。内部向けサービスは公開ポート枠を消費しません。
 
+## VPC 内の到達性診断
+
+VPC のコンソールで **到達性を診断** を開き、送信元サービス、宛先サービス、
+プロトコル、宛先コンテナポートを選択します。CLI でも同じ診断を実行できます。
+
+```sh
+heterocloud vpc reachability VPC_ID --source SOURCE_ID --destination DESTINATION_ID \
+  --protocol tcp --port 8080
+```
+
+API は `GET /api/v1/organizations/{organization_id}/vpc/networks/{vpc_id}/reachability`
+です。クエリに `source_service_id`、`destination_service_id`、`protocol`、
+`port` を渡します。VPC の `vpc:GetNetwork` と、両方のサービスの
+`flash:GetInstance` が必要です。
+
+診断は保存済みの VPC とサービスの世代を使い、新規のプライベート接続を評価します。
+`allowed` と `reason` に加え、許可したルールの番号を `matched_rule_numbers` で
+返します。番号は保存済みルールの先頭を 1 とします。実パケットの送信、DNS、
+NAT、既存接続、ワークロードの待ち受け状態は評価対象外です。
+
 ## 選んだサービスをインターネットへ公開する
 
 VPCに接続したまま、Flashサービス単位で公開できます。例えばCoderホストだけを公開し、そのホストが作るワークスペースは内部向けにできます。公開と内部通信の許可は独立しており、公開しただけでは他のVPCサービスからの直接接続は許可されません。

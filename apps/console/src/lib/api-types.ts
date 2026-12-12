@@ -999,6 +999,22 @@ export interface FlashVpcAttachment { vpc_id: string; security_groups: string[];
 export type VpcPeer = {type: "security_group"; name: string} | {type: "service"; service_id: string} | {type: "all"};
 export interface VpcRule { description: string; source: VpcPeer; destination: VpcPeer; protocol: "tcp" | "udp"; port: number; end_port?: number; }
 export interface VpcSpec { region: string; description: string; nat: {enabled: boolean}; security_groups: string[]; rules: VpcRule[]; }
+export interface VpcReachabilityQuery {
+  source_service_id: string;
+  destination_service_id: string;
+  protocol: "tcp" | "udp";
+  port: number;
+}
+
+export interface VpcReachabilityResult {
+  allowed: boolean;
+  reason: "matching_rule" | "not_attached" | "port_not_declared" | "no_matching_rule";
+  matched_rule_numbers: number[];
+  vpc_generation: number;
+  source_generation: number;
+  destination_generation: number;
+}
+
 export interface VpcNetwork { id: string; organization_id: string; project_id: string; provider: "vpc"; name: string; generation: number; state: ServiceState; spec: VpcSpec; status: {observation?: string; status?: {phase?: string; dns_suffix?: string; nat_gateway_node?: string; message?: string}}; created_at: string; updated_at: string; }
 
 export interface FlashDomain {

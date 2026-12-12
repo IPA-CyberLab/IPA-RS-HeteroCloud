@@ -742,6 +742,62 @@ fn require_yes(yes: bool) -> Result<(), CliError> {
     }
 }
 
+#[derive(Debug, Args)]
+pub struct VpcArgs {
+    #[command(subcommand)]
+    command: VpcCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum VpcCommand {
+    /// Evaluate saved rules for a new private connection between Flash services.
+    Reachability {
+        #[arg(value_name = "VPC_ID")]
+        id: Uuid,
+        #[arg(long)]
+        source: Uuid,
+        #[arg(long)]
+        destination: Uuid,
+        #[arg(long, value_parser = ["tcp", "udp"])]
+        protocol: String,
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=65535))]
+        port: u16,
+    },
+    #[command(flatten)]
+    Service(ServiceCommand),
+}
+
+pub(crate) async fn execute_vpc(args: VpcArgs, settings: ApiSettings) -> Result<(), CliError> {
+    let (id, source, destination, protocol, port) = match args.command {
+        VpcCommand::Service(command) => {
+            return execute(ServiceKind::Vpc, ServiceArgs { command }, settings).await;
+        }
+        VpcCommand::Reachability {
+            id,
+            source,
+            destination,
+            protocol,
+            port,
+        } => (id, source, destination, protocol, port),
+    };
+    let client = ApiClient::new(settings)?;
+    let mut url = client
+        .endpoint
+        .join(&format!(
+            "{}/{id}/reachability",
+            ServiceKind::Vpc.collection_path(client.organization_id),
+        ))
+        .map_err(|error| CliError::InvalidApiEndpoint(error.to_string()))?;
+    url.query_pairs_mut()
+        .append_pair("source_service_id", &source.to_string())
+        .append_pair("destination_service_id", &destination.to_string())
+        .append_pair("protocol", &protocol)
+        .append_pair("port", &port.to_string());
+    let result = client.send_json(Method::GET, url, None::<&Value>).await?;
+    println!("{}", serde_json::to_string_pretty(&result)?);
+    Ok(())
+}
+
 #[derive(Debug, Subcommand)]
 pub enum ServiceCommand {
     /// List service instances, optionally within one project.

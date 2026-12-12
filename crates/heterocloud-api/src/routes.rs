@@ -12,6 +12,8 @@ mod operation_routes;
 mod ssh_gateway;
 #[path = "flash_ssh_routes.rs"]
 mod ssh_routes;
+#[path = "vpc_reachability_routes.rs"]
+mod vpc_reachability_routes;
 use identity_center_routes::{
     add_identity_center_group_user, create_identity_center_assignment,
     create_identity_center_group, create_identity_center_permission_set,
@@ -287,6 +289,10 @@ pub fn api_router(state: Arc<AppState>) -> Router {
         .route(
             "/organizations/{organization_id}/vpc/networks/{vpc_id}",
             get(get_vpc).put(update_vpc).delete(delete_vpc),
+        )
+        .route(
+            "/organizations/{organization_id}/vpc/networks/{vpc_id}/reachability",
+            get(vpc_reachability_routes::check),
         )
         .route(
             "/organizations/{organization_id}/flash/services",
