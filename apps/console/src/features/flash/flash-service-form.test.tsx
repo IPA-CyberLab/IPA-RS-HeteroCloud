@@ -54,6 +54,7 @@ function FormHarness({
       </FlashServiceForm>
       <output data-testid="gpu-type">{value.gpuType}</output>
       <output data-testid="security-groups">{value.securityGroups}</output>
+      <output data-testid="deployment">{JSON.stringify(flashSpecFromForm(value).deployment)}</output>
     </>
   );
 }
@@ -125,6 +126,45 @@ function RegistryImageFormHarness() {
 }
 
 describe("FlashServiceForm", () => {
+  it("保存するデプロイ設定に自動再起動の確認を追加し、解除できる", () => {
+    render(<FormHarness />);
+    const port = screen.getByRole("spinbutton", { name: "自動再起動の確認ポート" });
+    const deployment = screen.getByTestId("deployment");
+    expect(deployment).toBeEmptyDOMElement();
+
+    fireEvent.change(port, { target: { value: "9090" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "自動再起動のHTTP確認パス" }), {
+      target: { value: "/live" },
+    });
+    fireEvent.change(screen.getByRole("spinbutton", { name: "確認間隔（秒）" }), {
+      target: { value: "20" },
+    });
+    expect(JSON.parse(deployment.textContent ?? "{}").liveness_check)
+      .toEqual({ port: 9090, path: "/live", period_seconds: 20 });
+
+    fireEvent.change(port, { target: { value: "" } });
+    expect(JSON.parse(deployment.textContent ?? "{}")).not.toHaveProperty("liveness_check");
+  });
+
+  it("稼働中の確認のタイムアウトが確認間隔を超える設定を拒否する", () => {
+    const value: FlashServiceFormValue = {
+      ...defaultFlashServiceFormValue,
+      projectId: "project-1",
+      name: "game-server",
+      image: "ghcr.io/example/game-server:v1",
+      deployment: {
+        strategy: "auto",
+        stateless: false,
+        deadline_seconds: 600,
+        auto_rollback: true,
+        liveness_check: { port: 9090, period_seconds: 2, timeout_seconds: 3 },
+      },
+    };
+    expect(flashFormValidationError(value, defaultFlashQuotaLimits)).toBe(
+      "応答の制限時間は確認間隔以下にしてください。",
+    );
+  });
+
   it("コンテナ書き込み領域を検証し、編集フォームで保持する", () => {
     const value = {
       ...defaultFlashServiceFormValue,

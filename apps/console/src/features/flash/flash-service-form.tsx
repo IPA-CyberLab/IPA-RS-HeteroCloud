@@ -20,6 +20,7 @@ import type {
   FlashExposure, VpcNetwork, Principal,
   FlashEgressMode,
   FlashGpuType,
+  FlashLivenessCheck,
   FlashPlacementResult,
   FlashPortInput,
   FlashPortProtocol,
@@ -149,6 +150,19 @@ const workspaceCommand = ["/bin/sh", "-c"];
 const workspaceArgs = [
   "trap 'exit 0' TERM INT; while :; do sleep 3600 & wait $!; done",
 ];
+
+const defaultDeploymentPolicy: FlashDeploymentPolicy = {
+  strategy: "auto",
+  stateless: false,
+  deadline_seconds: 600,
+  auto_rollback: true,
+};
+
+const livenessTimings = [
+  { key: "period_seconds", label: "確認間隔（秒）", defaultValue: 10, maximum: 3600 },
+  { key: "timeout_seconds", label: "応答の制限時間（秒）", defaultValue: 1, maximum: 3600 },
+  { key: "failure_threshold", label: "再起動までの連続失敗回数", defaultValue: 3, maximum: 255 },
+] as const;
 
 const regions = [
   { value: "heteronet-global", label: "HeteroNet Global" },
@@ -382,6 +396,12 @@ export function parseFlashDestinationCidrs(
   return parsed;
 }
 
+function validProbeEndpoint({ port, path }: { port: number; path?: string }) {
+  return Number.isInteger(port) && port >= 1 && port <= 65_535 &&
+    (path == null || (path.startsWith("/") && new TextEncoder().encode(path).length <= 1024 &&
+      !/[\x00-\x1f\x7f-\x9f]/.test(path)));
+}
+
 export function flashFormValidationError(
   value: FlashServiceFormValue,
   quota: FlashQuotaLimits = defaultFlashQuotaLimits,
@@ -444,10 +464,29 @@ export function flashFormValidationError(
     }
   }
   if (value.deployment) {
-    const policy=value.deployment;
-    if (!Number.isInteger(policy.deadline_seconds)||policy.deadline_seconds<60||policy.deadline_seconds>3600) return "更新の制限時間は60〜3600秒で入力してください。";
-    const check=policy.health_check;
-    if (check&&(!Number.isInteger(check.port)||check.port<1||check.port>65535||(check.path&&(!check.path.startsWith("/")||check.path.length>1024||/[\x00-\x1f\x7f]/.test(check.path))))) return "正常性確認には有効なポートと / で始まるHTTPパスを指定してください。";
+    const policy = value.deployment;
+    if (!Number.isInteger(policy.deadline_seconds) ||
+        policy.deadline_seconds < 60 || policy.deadline_seconds > 3600) {
+      return "更新の制限時間は60〜3600秒で入力してください。";
+    }
+    if (policy.health_check && !validProbeEndpoint(policy.health_check)) {
+      return "正常性確認には有効なポートと / で始まるHTTPパスを指定してください。";
+    }
+    const liveness = policy.liveness_check;
+    if (liveness) {
+      if (!validProbeEndpoint(liveness)) {
+        return "自動再起動の確認には有効なポートと / で始まるHTTPパスを指定してください。";
+      }
+      for (const { key, label, defaultValue, maximum } of livenessTimings) {
+        const setting = liveness[key] ?? defaultValue;
+        if (!Number.isInteger(setting) || setting < 1 || setting > maximum) {
+          return `${label}は1〜${maximum}で入力してください。`;
+        }
+      }
+      if ((liveness.timeout_seconds ?? 1) > (liveness.period_seconds ?? 10)) {
+        return "応答の制限時間は確認間隔以下にしてください。";
+      }
+    }
   }
   if (value.cpuMillis < 10 || value.cpuMillis > quota.max_cpu_millis_per_vm) {
     return `CPUは10〜${quota.max_cpu_millis_per_vm.toLocaleString("ja-JP")} millicoresで入力してください。`;
@@ -711,6 +750,13 @@ export function FlashServiceForm({
     key: Key,
     nextValue: FlashServiceFormValue[Key],
   ) => onChange({ ...value, [key]: nextValue });
+  const livenessCheck = value.deployment?.liveness_check;
+  const updateLivenessCheck = (check?: FlashLivenessCheck) =>
+    update("deployment", {
+      ...defaultDeploymentPolicy,
+      ...value.deployment,
+      liveness_check: check,
+    });
   const updatePort = <Key extends keyof FlashPortInput>(
     index: number,
     key: Key,
@@ -1076,6 +1122,54 @@ export function FlashServiceForm({
           <FormField label="正常性確認ポート" description="空欄の場合は最初のTCPポート"><Input ariaLabel="正常性確認ポート" type="number" disabled={disabled} value={value.deployment?.health_check?String(value.deployment.health_check.port):""} onChange={({detail})=>onChange({...value,deployment:{strategy:"auto",stateless:false,auto_rollback:true,deadline_seconds:600,...value.deployment,health_check:detail.value?{port:Number(detail.value),...(value.deployment?.health_check?.path?{path:value.deployment.health_check.path}:{})}:undefined}})}/></FormField>
           <FormField label="HTTP確認パス" description="空欄の場合はTCP接続で確認"><Input ariaLabel="HTTP確認パス" disabled={disabled||!value.deployment?.health_check} value={value.deployment?.health_check?.path??""} onChange={({detail})=>onChange({...value,deployment:{strategy:"auto",stateless:false,auto_rollback:true,deadline_seconds:600,...value.deployment,health_check:{port:value.deployment?.health_check?.port??0,...(detail.value?{path:detail.value}:{})}}})}/></FormField>
         </ColumnLayout>
+        <Header variant="h3">応答異常時の自動再起動</Header>
+        <ColumnLayout columns={2}>
+          <FormField
+            label="自動再起動の確認ポート"
+            description="起動後に連続で確認に失敗したコンテナを再起動します。空欄で無効になります。"
+          >
+            <Input
+              type="number"
+              value={livenessCheck ? String(livenessCheck.port) : ""}
+              disabled={disabled}
+              nativeInputAttributes={{ min: 1, max: 65_535 }}
+              onChange={({ detail }) => updateLivenessCheck(detail.value
+                ? { ...livenessCheck, port: Number(detail.value) }
+                : undefined)}
+            />
+          </FormField>
+          {livenessCheck && (
+            <FormField label="自動再起動のHTTP確認パス" description="空欄の場合はTCP接続で確認します。">
+              <Input
+                value={livenessCheck.path ?? ""}
+                disabled={disabled}
+                onChange={({ detail }) => updateLivenessCheck({
+                  ...livenessCheck,
+                  path: detail.value || undefined,
+                })}
+              />
+            </FormField>
+          )}
+        </ColumnLayout>
+        {livenessCheck && (
+          <ColumnLayout columns={3}>
+            {livenessTimings.map(({ key, label, defaultValue, maximum }) => (
+              <FormField key={key} label={label}>
+                <Input
+                  type="number"
+                  value={livenessCheck[key]?.toString() ?? ""}
+                  placeholder={String(defaultValue)}
+                  disabled={disabled}
+                  nativeInputAttributes={{ min: 1, max: maximum }}
+                  onChange={({ detail }) => updateLivenessCheck({
+                    ...livenessCheck,
+                    [key]: detail.value ? Number(detail.value) : undefined,
+                  })}
+                />
+              </FormField>
+            ))}
+          </ColumnLayout>
+        )}
         <ColumnLayout columns={2}>
           <FormField label="公開範囲">
             <SegmentedControl

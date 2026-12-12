@@ -69,6 +69,10 @@ async fn flash_stop_start_is_scoped_idempotent_and_preserves_configuration()
     let project = store
         .create_project(org, "workspaces", "Workspaces")
         .await?;
+    let liveness = json!({
+        "port": 9090, "path": "/live", "period_seconds": 10,
+        "timeout_seconds": 2, "failure_threshold": 4
+    });
     let instance = store
         .create_service_instance(
             org,
@@ -80,6 +84,8 @@ async fn flash_stop_start_is_scoped_idempotent_and_preserves_configuration()
                 "region":"test", "image":"example/workspace:v1", "replicas":1,
                 "cpu_millis":100, "memory_mib":256, "ephemeral_storage_gib":1,
                 "ports":[], "exposure":{"type":"internal", "traffic_mode":"forwarded"},
+                "deployment":{"strategy":"auto", "stateless":false, "deadline_seconds":600,
+                    "auto_rollback":true, "liveness_check":liveness},
                 "env":{"HOME":"/root", "KEEP":"value"}, "command":["/bin/sh"],
                 "args":["-c", "sleep infinity"], "metadata":{"workspace_id":"retained"}
             }),
@@ -168,6 +174,7 @@ async fn flash_stop_start_is_scoped_idempotent_and_preserves_configuration()
     let capacity_available = Arc::new(AtomicBool::new(false));
     let calls = Arc::clone(&provider_calls);
     let available = Arc::clone(&capacity_available);
+    let expected_liveness = liveness.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
     let preview_provider = axum::Router::new().route(
@@ -176,9 +183,13 @@ async fn flash_stop_start_is_scoped_idempotent_and_preserves_configuration()
             move |headers: axum::http::HeaderMap, axum::Json(value): axum::Json<Value>| {
                 calls.fetch_add(1, Ordering::SeqCst);
                 let free = available.load(Ordering::SeqCst);
+                let expected_liveness = expected_liveness.clone();
                 async move {
                     assert!(headers.get(header::AUTHORIZATION).is_some());
                     assert!(matches!(value["spec"]["region"].as_str(), Some("test" | "heteronet-global")));
+                    if value["spec"]["image"] == "example/workspace:v1" {
+                        assert_eq!(value["spec"]["deployment"]["liveness_check"], expected_liveness);
+                    }
                     if value["existing"] == true && !free {
                         axum::Json(
                             json!({"status":"blocked","reason":"insufficient_compute_capacity"}),
@@ -233,6 +244,18 @@ async fn flash_stop_start_is_scoped_idempotent_and_preserves_configuration()
         .await?;
     let create_preview = format!("{collection}/preflight");
     let existing_preview = format!("{path}/preflight");
+    let mut invalid_liveness = desired.clone();
+    invalid_liveness["spec"]["deployment"]["liveness_check"]["timeout_seconds"] = json!(11);
+    let rejected = app(placement_state.clone(), None)
+        .oneshot(preview_request(
+            "POST",
+            &create_preview,
+            key,
+            Some(&invalid_liveness),
+        )?)
+        .await?;
+    assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
     for (route, body, expected) in [
         (create_preview.as_str(), Some(&desired), "feasible"),
         (existing_preview.as_str(), None, "blocked"),
@@ -618,6 +641,7 @@ async fn flash_stop_start_is_scoped_idempotent_and_preserves_configuration()
         .await?
         .ok_or("created instance")?;
     assert_ne!(created.spec["stopped"], true);
+    assert_eq!(created.spec["deployment"]["liveness_check"], liveness);
     assert_eq!(created.generation, 2);
     reconcile_one(&placement_state).await?;
     coder_capacity_wait::run(

@@ -2876,6 +2876,52 @@
             "required": [
               "port"
             ]
+          },
+          "liveness_check": {
+            "description": "Opt-in container restart after consecutive failed checks. The startup probe runs first.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "path": {
+                "description": "HTTP path on the container. Omit for a TCP check.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^/",
+                "maxLength": 1024
+              },
+              "period_seconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3600,
+                "default": 10
+              },
+              "timeout_seconds": {
+                "description": "Must not exceed period_seconds.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3600,
+                "default": 1
+              },
+              "failure_threshold": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 255,
+                "default": 3
+              }
+            },
+            "required": [
+              "port"
+            ]
           }
         }
       },

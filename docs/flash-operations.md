@@ -75,10 +75,10 @@ not mounted. Setting `stateless` does not make additional administrator-provided
 mounts safe for concurrent writers; such mounts use stop/update/start.
 
 The first TCP port supplies a TCP readiness/startup probe. An explicit health
-check can instead specify `{ "port": 8080, "path": "/healthz" }`. A service
-without a TCP port must provide a health check to verify application readiness;
-otherwise process readiness is used. Probes apply on the next user-requested
-update, so installing a new provider does not restart unchanged workloads.
+check can instead specify `{ "port": 8080, "path": "/healthz" }`. For services
+with neither, Flash uses process readiness. Probes apply on the next
+user-requested update, so installing a new provider does not restart unchanged
+workloads.
 
 ```json
 {
@@ -112,6 +112,38 @@ heterocloud flash rollback SERVICE_ID --generation 7 --expected-generation 9
 History summaries do not expose historical environment values. Rollback requires
 `flash:UpdateInstance`; current quotas still apply. Running previous revisions
 remain metered while a replacement is pending or fails its preflight.
+
+### Restart unhealthy containers
+
+Set the liveness check under **応答異常時の自動再起動** in the Flash create or
+edit form, or include `liveness_check` under `spec.deployment` in a create or
+update manifest for the API or CLI:
+
+```json
+{
+  "health_check": {"port": 8080, "path": "/ready"},
+  "liveness_check": {
+    "port": 8080,
+    "path": "/live",
+    "period_seconds": 10,
+    "timeout_seconds": 1,
+    "failure_threshold": 3
+  }
+}
+```
+
+The liveness check runs after the startup probe succeeds. Kubernetes restarts
+the affected container after the configured number of consecutive failures.
+Use an HTTP path for an application-level check or omit `path` for a TCP
+connection check. The port is reached on the pod and can be internal. If the
+service has no startup endpoint from `health_check` or a declared TCP port,
+Flash uses the liveness endpoint during startup too.
+
+The timing fields in the example show the defaults. The interval and timeout
+accept 1–3600 seconds, the timeout must fit within the interval, and the failure
+count accepts 1–255. Omit `liveness_check` or clear the console port to disable
+it. Apply the Flash provider and its updated FlashService CRD before enabling
+the setting through the management API.
 
 ## Scheduled backups
 

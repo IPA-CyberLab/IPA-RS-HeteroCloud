@@ -1022,12 +1022,21 @@ export interface FlashBackup {
   updated_at: string;
 }
 
+export interface FlashLivenessCheck {
+  port: number;
+  path?: string;
+  period_seconds?: number;
+  timeout_seconds?: number;
+  failure_threshold?: number;
+}
+
 export interface FlashDeploymentPolicy {
   strategy: "auto" | "rolling" | "recreate";
   stateless: boolean;
   deadline_seconds: number;
   auto_rollback: boolean;
   health_check?: { port: number; path?: string };
+  liveness_check?: FlashLivenessCheck;
 }
 export interface FlashDiagnostic { code: string; severity: "info" | "warning" | "error"; message: string; resource?: string }
 export interface FlashRevision { service_instance_id: string; generation: number; name: string; phase: "pending" | "ready" | "failed" | "rolled_back"; created_at: string; ready_at: string | null }

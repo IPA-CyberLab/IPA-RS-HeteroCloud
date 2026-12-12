@@ -1,5 +1,5 @@
 mod deployment;
-pub use deployment::{DeploymentPolicy, HealthCheck};
+pub use deployment::{DeploymentPolicy, HealthCheck, LivenessCheck};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
