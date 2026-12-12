@@ -7290,6 +7290,56 @@ async fn syouyu_bucket(
 #[derive(Default, Deserialize)]
 struct AuditQuery {
     limit: Option<i64>,
+    start_time: Option<DateTime<Utc>>,
+    end_time: Option<DateTime<Utc>>,
+    action: Option<String>,
+    decision: Option<String>,
+    principal_id: Option<Uuid>,
+    resource: Option<String>,
+    cursor: Option<String>,
+}
+
+impl AuditQuery {
+    fn into_filter(self) -> Result<heterocloud_store::AuditEventFilter, ApiError> {
+        if let (Some(start), Some(end)) = (self.start_time, self.end_time)
+            && start >= end
+        {
+            return Err(ApiError::BadRequest(
+                "start_time must be earlier than end_time".into(),
+            ));
+        }
+        if let Some(decision) = self.decision.as_deref()
+            && !matches!(decision, "allow" | "deny" | "error")
+        {
+            return Err(ApiError::BadRequest(
+                "decision must be allow, deny, or error".into(),
+            ));
+        }
+        let before = self
+            .cursor
+            .as_deref()
+            .map(|cursor| {
+                parse_audit_cursor(cursor)
+                    .ok_or_else(|| ApiError::BadRequest("Invalid audit cursor".into()))
+            })
+            .transpose()?;
+        Ok(heterocloud_store::AuditEventFilter {
+            start_time: self.start_time,
+            end_time: self.end_time,
+            action: self.action.filter(|action| !action.is_empty()),
+            decision: self.decision,
+            principal_id: self.principal_id,
+            resource: self.resource.filter(|resource| !resource.is_empty()),
+            before,
+        })
+    }
+}
+
+fn parse_audit_cursor(cursor: &str) -> Option<(DateTime<Utc>, i64)> {
+    let (timestamp, id) = cursor.split_once(',')?;
+    let timestamp = timestamp.parse().ok()?;
+    let id = id.parse().ok()?;
+    (id > 0).then_some((timestamp, id))
 }
 
 async fn list_audit_events(
@@ -7308,12 +7358,22 @@ async fn list_audit_events(
         &organization_resource(organization_id, "audit/*"),
     )
     .await?;
-    let items = state
+    let limit = query.limit.unwrap_or(100).clamp(1, 1000);
+    let filter = query.into_filter()?;
+    let mut items = state
         .store
-        .list_audit_events(OrganizationId(organization_id), query.limit.unwrap_or(100))
+        .list_audit_events(OrganizationId(organization_id), &filter, limit + 1)
         .await
         .map_err(ApiError::from_store)?;
-    Ok(Json(json!({ "items": items })))
+    let next_cursor = if items.len() > limit as usize {
+        items.truncate(limit as usize);
+        items
+            .last()
+            .map(|event| format!("{},{}", event.occurred_at.to_rfc3339(), event.id))
+    } else {
+        None
+    };
+    Ok(Json(json!({ "items": items, "next_cursor": next_cursor })))
 }
 
 struct AuthenticatedSession {
@@ -8475,6 +8535,55 @@ mod tests {
     use crate::error::ApiError;
     use crate::flash_provider::{FlashUsageItem, FlashWeeklyUsage};
     use crate::syouyu_provider::{SyouyuProviderCredential, SyouyuProviderPermissions};
+
+    #[test]
+    fn audit_query_validates_filters_and_preserves_cursor_precision() {
+        let cursor = "2026-01-02T00:00:00.123456+00:00,9007199254740993";
+        let query_string = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("cursor", cursor)
+            .append_pair("start_time", "2026-01-01T00:00:00Z")
+            .append_pair("action", "flash:UpdateInstance")
+            .append_pair("decision", "deny")
+            .append_pair("principal_id", "00000000-0000-4000-8000-000000000001")
+            .append_pair("resource", "hc:resource/example+test")
+            .finish();
+        let uri = format!("/audit-events?{query_string}").parse().unwrap();
+        let axum::extract::Query(query) =
+            axum::extract::Query::<super::AuditQuery>::try_from_uri(&uri).unwrap();
+        let filter = query.into_filter().unwrap();
+        assert_eq!(
+            filter.start_time.unwrap().to_rfc3339(),
+            "2026-01-01T00:00:00+00:00"
+        );
+        assert_eq!(filter.action.as_deref(), Some("flash:UpdateInstance"));
+        assert_eq!(filter.decision.as_deref(), Some("deny"));
+        assert_eq!(
+            filter.principal_id,
+            Some(Uuid::from_u128(0x00000000_0000_4000_8000_000000000001))
+        );
+        assert_eq!(filter.resource.as_deref(), Some("hc:resource/example+test"));
+        let (timestamp, id) = filter.before.unwrap();
+        assert_eq!(format!("{},{id}", timestamp.to_rfc3339()), cursor);
+
+        let timestamp = "2026-01-02T00:00:00Z".parse().unwrap();
+        for query in [
+            super::AuditQuery {
+                cursor: Some("invalid".into()),
+                ..Default::default()
+            },
+            super::AuditQuery {
+                decision: Some("unknown".into()),
+                ..Default::default()
+            },
+            super::AuditQuery {
+                start_time: Some(timestamp),
+                end_time: Some(timestamp),
+                ..Default::default()
+            },
+        ] {
+            assert!(matches!(query.into_filter(), Err(ApiError::BadRequest(_))));
+        }
+    }
 
     #[test]
     fn missing_log_replica_is_not_a_provider_outage() {

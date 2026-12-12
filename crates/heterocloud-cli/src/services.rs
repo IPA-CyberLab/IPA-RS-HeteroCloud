@@ -5,6 +5,7 @@ use std::{
     time::Duration,
 };
 
+use chrono::{DateTime, FixedOffset, SecondsFormat};
 use clap::{Args, Subcommand, ValueEnum};
 use reqwest::{
     Client, Method, Response, StatusCode, Url,
@@ -27,6 +28,43 @@ pub enum ApiOutputFormat {
     #[default]
     Json,
     Table,
+}
+
+#[derive(Debug, Args)]
+pub struct AuditArgs {
+    #[command(subcommand)]
+    pub command: AuditCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AuditCommand {
+    /// Read one page of events, newest first.
+    List {
+        /// Inclusive RFC 3339 timestamp.
+        #[arg(long)]
+        start_time: Option<DateTime<FixedOffset>>,
+        /// Exclusive RFC 3339 timestamp.
+        #[arg(long)]
+        end_time: Option<DateTime<FixedOffset>>,
+        /// Exact action name, such as flash:UpdateInstance.
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        action: Option<String>,
+        /// Filter by authorization decision.
+        #[arg(long, value_parser = ["allow", "deny", "error"])]
+        decision: Option<String>,
+        /// Exact actor principal UUID.
+        #[arg(long)]
+        principal_id: Option<Uuid>,
+        /// Exact resource as recorded in the audit event.
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        resource: Option<String>,
+        /// Maximum number of events on this page.
+        #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u16).range(1..=1000))]
+        limit: u16,
+        /// Continue from a previous next_cursor using the same filters.
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        cursor: Option<String>,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -833,6 +871,90 @@ struct ApiClient {
     organization_id: Uuid,
     wait_timeout: Duration,
     workload: Option<crate::workload::WorkloadCredentials>,
+}
+
+pub(crate) async fn execute_audit(args: AuditArgs, settings: ApiSettings) -> Result<(), CliError> {
+    let AuditCommand::List {
+        start_time,
+        end_time,
+        action,
+        decision,
+        principal_id,
+        resource,
+        limit,
+        cursor,
+    } = args.command;
+    if let (Some(start), Some(end)) = (start_time, end_time)
+        && start >= end
+    {
+        return Err(CliError::InvalidAuditQuery(
+            "--start-time must be earlier than --end-time".into(),
+        ));
+    }
+
+    let output = settings.output;
+    let client = ApiClient::new(settings)?;
+    let mut url = client
+        .endpoint
+        .join(&format!(
+            "/api/v1/organizations/{}/audit-events",
+            client.organization_id
+        ))
+        .map_err(|error| CliError::InvalidApiEndpoint(error.to_string()))?;
+    let format_time =
+        |time: DateTime<FixedOffset>| time.to_rfc3339_opts(SecondsFormat::AutoSi, true);
+    url.query_pairs_mut()
+        .append_pair("limit", &limit.to_string())
+        .extend_pairs(
+            [
+                ("start_time", start_time.map(format_time)),
+                ("end_time", end_time.map(format_time)),
+                ("action", action),
+                ("decision", decision),
+                ("principal_id", principal_id.map(|id| id.to_string())),
+                ("resource", resource),
+                ("cursor", cursor),
+            ]
+            .into_iter()
+            .filter_map(|(key, value)| value.map(|value| (key, value))),
+        );
+    let page = client.send_json(Method::GET, url, None::<&Value>).await?;
+    let items = page["items"]
+        .as_array()
+        .ok_or_else(|| CliError::InvalidAuditResponse("expected an items array".into()))?;
+    let next_cursor = match page.get("next_cursor") {
+        Some(Value::Null) => None,
+        Some(Value::String(cursor)) if !cursor.is_empty() => Some(cursor),
+        _ => {
+            return Err(CliError::InvalidAuditResponse(
+                "expected next_cursor. Use a HeteroCloud server with audit history pagination."
+                    .into(),
+            ));
+        }
+    };
+
+    match output {
+        ApiOutputFormat::Json => println!("{}", serde_json::to_string_pretty(&page)?),
+        ApiOutputFormat::Table => {
+            println!("TIME\tACTION\tDECISION\tRESOURCE\tPRINCIPAL ID\tREQUEST ID");
+            for item in items {
+                let value = |key: &str| item[key].as_str().unwrap_or("-").escape_debug();
+                println!(
+                    "{}\t{}\t{}\t{}\t{}\t{}",
+                    value("occurred_at"),
+                    value("action"),
+                    value("decision"),
+                    value("resource"),
+                    value("principal_id"),
+                    value("request_id"),
+                );
+            }
+            if let Some(cursor) = next_cursor {
+                eprintln!("Next cursor: {}", cursor.escape_debug());
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) async fn execute(

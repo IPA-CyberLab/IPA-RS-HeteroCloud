@@ -21,6 +21,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 URL = "https://github.com/IPA-CyberLab/IPA-RS-HeteroCloud/releases/download/v0.1.61/heterocloud-v0.1.61-linux-x64.tar.gz"
@@ -197,7 +198,57 @@ def wait_budget_cases(a):
                                                  "1s wait exceeded 1.75s allowance or polling absent"))
 
 
-def run_suite(a):
+def audit_history_cases(a):
+    audit_path = f"/api/v1/organizations/{ORG}/audit-events"
+    cursor = "2026-12-01T10:11:12.123456+00:00,9007199254740993"
+    event = {
+        "id": 9007199254740993, "occurred_at": "2026-12-01T10:11:12.123456Z",
+        "action": "flash:UpdateInstance", "decision": "deny", "principal_id": None,
+        "resource": "example\tresource", "request_id": "req-1", "metadata": {"source": "test"},
+    }
+    audit_flags = ["--start-time", "2026-12-01T09:00:00+01:00",
+                   "--end-time", "2026-12-02T00:00:00Z",
+                   "--action", event["action"], "--decision", "deny", "--limit", "10",
+                   "--principal-id", ID, "--resource", "hc:resource/example+test"]
+
+    def check_audit_page(out, err, requests, children, elapsed):
+        url = urlsplit(requests[0]["path"])
+        require(url.path == audit_path, "wrong organization audit path")
+        require(parse_qs(url.query) == {
+            "start_time": ["2026-12-01T09:00:00+01:00"],
+            "end_time": ["2026-12-02T00:00:00Z"], "action": [event["action"]],
+            "decision": ["deny"], "limit": ["10"],
+            "principal_id": [ID], "resource": ["hc:resource/example+test"],
+        }, "audit query parameters changed")
+        require(json.loads(out) == {"items": [event], "next_cursor": cursor},
+                "audit response lost event fields or cursor")
+
+    a.run("audit-list-json", ["audit", "list", *audit_flags], api=True, methods=["GET"],
+          responses=[reply({"items": [event], "next_cursor": cursor})], check=check_audit_page)
+
+    def check_audit_resume(out, err, requests, children, elapsed):
+        url = urlsplit(requests[0]["path"])
+        require(url.path == audit_path and parse_qs(url.query)["cursor"] == [cursor],
+                "audit cursor was not round-tripped")
+        require("example\\tresource" in out and "Next cursor:" not in out + err,
+                "table output lost the row or showed an extra page")
+
+    a.run("audit-list-resume", ["audit", "list", *audit_flags, "--cursor", cursor, "--output", "table"],
+          api=True, methods=["GET"], responses=[reply({"items": [event], "next_cursor": None})],
+          check=check_audit_resume)
+    a.run("audit-list-denied", ["audit", "list"], api=True, methods=["GET"], rc=1,
+          responses=[reply({"error": {"code": "forbidden", "message": "Forbidden"}}, 403)],
+          contains="HTTP 403")
+    a.run("audit-list-legacy-server", ["audit", "list"], api=True, methods=["GET"], rc=1,
+          responses=[reply({"items": []})], contains="audit history pagination")
+    a.run("audit-list-invalid-range",
+          ["audit", "list", "--start-time", "2026-12-02T00:00:00Z",
+           "--end-time", "2026-12-01T00:00:00Z"],
+          api=True, methods=[], rc=1, contains="must be earlier")
+    a.run("audit-list-invalid-limit", ["audit", "list", "--limit", "1001"], methods=[], rc=2)
+
+
+def run_suite(a, *, include_audit_history):
     # Discover the command tree from the binary, retaining every help transcript.
     pending = [[]]
     discovered = []
@@ -214,6 +265,8 @@ def run_suite(a):
     expected = {tuple([kind, cmd]) for kind in KINDS for cmd in ("list", "get", "create", "update", "delete")}
     expected |= {("dns", cmd) for cmd in ("records", "verify", "reconcile")}
     expected |= {("auth", cmd) for cmd in ("login", "status", "logout")}
+    if include_audit_history:
+        expected.add(("audit", "list"))
     require(expected <= {tuple(p) for p in discovered}, "command inventory changed")
     a.run("version", ["--version"], contains="heterocloud " + a.version)
     a.run("short-version", ["-V"], contains="heterocloud " + a.version)
@@ -221,6 +274,9 @@ def run_suite(a):
     a.run("help-command", ["help", "flow", "create"], contains="--no-wait")
     a.run("missing-command", [], rc=2, contains="Usage:")
     a.run("unknown-command", ["not-a-command"], rc=2, contains="unrecognized")
+
+    if include_audit_history:
+        audit_history_cases(a)
 
     domain_id = "00000000-0000-4000-8000-000000000004"
     domain_path = f"/api/v1/organizations/{ORG}/flash/services/{ID}/domains"
@@ -559,7 +615,7 @@ def main():
             if args.wait_budget_only:
                 wait_budget_cases(audit)
             else:
-                discovered = run_suite(audit)
+                discovered = run_suite(audit, include_audit_history=bool(args.binary))
         finally:
             audit.server.shutdown()
             audit.server.server_close()

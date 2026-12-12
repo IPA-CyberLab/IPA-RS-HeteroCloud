@@ -192,6 +192,28 @@ describe("HeteroCloudApiClient", () => {
     ]);
   });
 
+  it("監査ログの絞り込み条件とカーソルをクエリに含める", async () => {
+    const cursor = "2026-01-02T00:00:00.123456+00:00,9007199254740993";
+    const fetcher = vi.fn<typeof fetch>(async () => jsonResponse({ items: [], next_cursor: cursor }));
+    const client = new HeteroCloudApiClient("/api/v1", fetcher);
+    const filters = {
+      start_time: "2026-01-01T00:00:00Z",
+      end_time: "2026-01-03T00:00:00Z",
+      action: "flash:UpdateInstance",
+      decision: "deny",
+      principal_id: "00000000-0000-4000-8000-000000000001",
+      resource: "hc:resource/example+test",
+      cursor,
+    } as const;
+
+    const page = await client.auditEvents.list(organizationId, 50, undefined, filters);
+    const requestPath = String(fetcher.mock.calls[0]?.[0]);
+    const url = new URL(requestPath, "https://cloud.example.test");
+    expect(url.pathname).toBe(`/api/v1/organizations/${organizationId}/audit-events`);
+    expect(Object.fromEntries(url.searchParams)).toEqual({ limit: "50", ...filters });
+    expect(page.next_cursor).toBe(cursor);
+  });
+
   it("GPUカタログを物理IDなしの利用者APIから取得し、Ownerはアクセスだけを更新する", async () => {
     const gpuId = "0198a121-ffbd-70c2-a3c8-c65516d7b8fb";
     const ownerGpu = {

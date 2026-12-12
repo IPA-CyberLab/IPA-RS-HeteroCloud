@@ -25,6 +25,7 @@ interface DataTableProps<TData> {
   emptyTitle?: string;
   emptyDescription?: string;
   initialPageSize?: number;
+  paginate?: boolean;
   getRowId?: (row: TData) => string;
   onRowClick?: (row: TData) => void;
   getRowAriaLabel?: (row: TData) => string;
@@ -75,6 +76,7 @@ export function DataTable<TData>({
   emptyTitle = "データがありません",
   emptyDescription = "条件に一致するデータはありません。",
   initialPageSize = 10,
+  paginate = true,
   getRowId,
   onRowClick,
   getRowAriaLabel,
@@ -94,7 +96,7 @@ export function DataTable<TData>({
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
+    getPaginationRowModel: paginate ? getPaginationRowModel() : undefined,
   });
 
   const rows = table.getRowModel().rows;
@@ -187,7 +189,7 @@ export function DataTable<TData>({
         </SpaceBetween>
       }
       pagination={
-        filteredCount > 0 ? (
+        paginate && filteredCount > 0 ? (
           <Pagination
             currentPageIndex={pageIndex + 1}
             pagesCount={Math.max(1, table.getPageCount())}

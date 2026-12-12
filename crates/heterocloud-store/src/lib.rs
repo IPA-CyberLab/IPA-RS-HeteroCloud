@@ -52,7 +52,7 @@ use heterocloud_domain::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{PgPool, Postgres, Transaction, postgres::PgPoolOptions};
+use sqlx::{PgPool, Postgres, QueryBuilder, Transaction, postgres::PgPoolOptions};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -4252,22 +4252,51 @@ impl Store {
     pub async fn list_audit_events(
         &self,
         organization_id: OrganizationId,
+        filter: &AuditEventFilter,
         limit: i64,
     ) -> Result<Vec<AuditEventRecord>, StoreError> {
-        sqlx::query_as::<_, AuditEventRecord>(
+        let mut query = QueryBuilder::new(
             "SELECT id, occurred_at, organization_id, principal_id, user_id,
                     request_id, host(source_ip) AS source_ip, action, resource,
                     decision, reason, metadata
              FROM audit_events
-             WHERE organization_id = $1
-             ORDER BY occurred_at DESC, id DESC
-             LIMIT $2",
-        )
-        .bind(organization_id.0)
-        .bind(limit.clamp(1, 1000))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(StoreError::from)
+             WHERE organization_id = ",
+        );
+        query.push_bind(organization_id.0);
+        if let Some(start) = filter.start_time {
+            query.push(" AND occurred_at >= ").push_bind(start);
+        }
+        if let Some(end) = filter.end_time {
+            query.push(" AND occurred_at < ").push_bind(end);
+        }
+        if let Some(action) = filter.action.as_deref() {
+            query.push(" AND action = ").push_bind(action);
+        }
+        if let Some(decision) = filter.decision.as_deref() {
+            query.push(" AND decision = ").push_bind(decision);
+        }
+        if let Some(principal_id) = filter.principal_id {
+            query.push(" AND principal_id = ").push_bind(principal_id);
+        }
+        if let Some(resource) = filter.resource.as_deref() {
+            query.push(" AND resource = ").push_bind(resource);
+        }
+        if let Some((time, id)) = filter.before {
+            query
+                .push(" AND (occurred_at, id) < (")
+                .push_bind(time)
+                .push(", ")
+                .push_bind(id)
+                .push(")");
+        }
+        query
+            .push(" ORDER BY occurred_at DESC, id DESC LIMIT ")
+            .push_bind(limit);
+        query
+            .build_query_as()
+            .fetch_all(&self.pool)
+            .await
+            .map_err(StoreError::from)
     }
 }
 
@@ -5714,6 +5743,17 @@ pub struct ApiKeyPrincipal {
     pub api_key_id: Uuid,
     pub organization_id: Uuid,
     pub principal_id: Uuid,
+}
+
+#[derive(Default)]
+pub struct AuditEventFilter {
+    pub start_time: Option<DateTime<Utc>>,
+    pub end_time: Option<DateTime<Utc>>,
+    pub action: Option<String>,
+    pub decision: Option<String>,
+    pub principal_id: Option<Uuid>,
+    pub resource: Option<String>,
+    pub before: Option<(DateTime<Utc>, i64)>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, sqlx::FromRow)]

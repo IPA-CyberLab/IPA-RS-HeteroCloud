@@ -87,7 +87,7 @@ pub struct Cli {
     )]
     pub allow_insecure_http: bool,
 
-    /// Output format for service commands.
+    /// Output format for API commands.
     #[arg(
         long,
         global = true,
@@ -108,6 +108,8 @@ pub enum TopLevelCommand {
     Auth(AuthArgs),
     /// Manage service accounts, IAM policies, bindings and API keys.
     Iam(services::IamArgs),
+    /// Read organization audit events.
+    Audit(services::AuditArgs),
     /// Generate or verify public DNS records.
     Dns(DnsArgs),
     /// Manage Flow realtime services.
@@ -322,6 +324,10 @@ pub enum CliError {
     },
     #[error("invalid service manifest: {0}")]
     InvalidManifest(String),
+    #[error("invalid audit query: {0}")]
+    InvalidAuditQuery(String),
+    #[error("invalid audit response: {0}")]
+    InvalidAuditResponse(String),
     #[error("HeteroCloud API request failed: {0}")]
     ApiTransport(#[source] reqwest::Error),
     #[error("HeteroCloud API returned HTTP {status} ({code}): {message}")]
@@ -397,6 +403,18 @@ pub async fn execute(cli: Cli) -> Result<(), CliError> {
                 output,
             )?;
             services::execute(services::ServiceKind::Flow, args, settings).await
+        }
+        TopLevelCommand::Audit(args) => {
+            let settings = service_api_settings(
+                endpoint,
+                api_key,
+                api_key_file.as_deref(),
+                organization_id,
+                wait_timeout_seconds,
+                allow_insecure_http,
+                output,
+            )?;
+            services::execute_audit(args, settings).await
         }
         TopLevelCommand::Iam(args) => {
             let settings = service_api_settings(

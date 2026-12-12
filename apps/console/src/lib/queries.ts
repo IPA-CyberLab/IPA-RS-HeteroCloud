@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
-import type { RealtimeMetricsRange } from "@/lib/api-types";
+import type { AuditEventFilters, RealtimeMetricsRange } from "@/lib/api-types";
 
 export const organizationsQueryOptions = queryOptions({
   queryKey: ["organizations"],
@@ -304,10 +304,15 @@ export function registryImagesQueryOptions(organizationId: string) {
   });
 }
 
-export function auditEventsQueryOptions(organizationId: string) {
+export function auditEventsQueryOptions(
+  organizationId: string,
+  filters?: AuditEventFilters,
+) {
+  const baseKey = ["organizations", organizationId, "audit-events"];
   return queryOptions({
-    queryKey: ["organizations", organizationId, "audit-events"],
-    queryFn: ({ signal }) => api.auditEvents.list(organizationId, 500, signal),
+    queryKey: filters ? [...baseKey, filters] : baseKey,
+    queryFn: ({ signal }) =>
+      api.auditEvents.list(organizationId, filters ? 50 : 500, signal, filters),
   });
 }
 

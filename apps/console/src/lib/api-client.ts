@@ -1,5 +1,5 @@
 import type {
-  AuditEvent, VpcNetwork, VpcSpec,
+  AuditEventFilters, AuditEventPage, VpcNetwork, VpcSpec,
   BindingResponse,
   CliDeviceAuthorization,
   CollectionResponse,
@@ -1009,10 +1009,16 @@ export class HeteroCloudApiClient {
   };
 
   readonly auditEvents = {
-    list: (organizationId: string, limit = 500, signal?: AbortSignal) =>
-      this.request<CollectionResponse<AuditEvent>>(
+    list: (
+      organizationId: string,
+      limit = 500,
+      signal?: AbortSignal,
+      filters?: AuditEventFilters,
+    ) =>
+      this.request<AuditEventPage>(
         `${organizationPath(organizationId, "audit-events")}${queryString({
           limit,
+          ...filters,
         })}`,
         { signal },
       ),

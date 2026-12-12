@@ -54,6 +54,43 @@ See [Architecture](docs/ARCHITECTURE.md), [Security](docs/SECURITY.md), and
 the [provider contract](contracts/provider/v1/README.md). Flow clients use the
 separate [data-plane access contract](contracts/flow-access/v1/README.md).
 
+## Audit event history
+
+Open **監査ログ** in the console to filter organization audit events by time
+range, action, decision, principal ID, and resource and to page through older results.
+
+The same history is available from
+`GET /api/v1/organizations/{organization_id}/audit-events` with
+`audit:ListEvents`. All query parameters are optional and combine with AND.
+
+| Parameter | Behavior |
+| --- | --- |
+| `start_time` | Inclusive RFC 3339 timestamp |
+| `end_time` | Exclusive RFC 3339 timestamp |
+| `action` | Exact action name, for example `flash:UpdateInstance` |
+| `decision` | `allow`, `deny`, or `error` |
+| `principal_id` | Exact actor principal UUID |
+| `resource` | Exact resource value from an audit event |
+| `limit` | Page size, default 100, bounded to 1–1000 |
+| `cursor` | The previous response's `next_cursor`, sent with the same filters |
+
+Results are newest first. The response contains `items` and `next_cursor`,
+which is null on the final page. URL-encode query values when calling the API.
+
+With the CLI, sign in with `heterocloud auth login` or use an API key with
+`audit:ListEvents` to read one page at a time:
+
+```sh
+heterocloud audit list --start-time 2026-12-01T00:00:00Z \
+  --action flash:UpdateInstance --decision deny --limit 50 \
+  --principal-id 0198a118-073f-79e4-9ca4-0c1c2501c031
+```
+
+The default JSON output includes the full events and `next_cursor`. Pass that
+cursor as `--cursor` with the same filters to fetch older events.
+Use `--output table` for a summary with the next cursor on standard error.
+The command requires a HeteroCloud server with audit history pagination.
+
 ## Service CLI
 
 The `heterocloud` binary manages Flow services, Flash containers, and Syouyu

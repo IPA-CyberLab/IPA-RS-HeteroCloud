@@ -954,6 +954,20 @@ export interface RealtimeAccessContext {
 
 export type AuditDecision = "allow" | "deny" | "error";
 
+export interface AuditEventFilters {
+  start_time?: string;
+  end_time?: string;
+  action?: string;
+  decision?: AuditDecision;
+  principal_id?: string;
+  resource?: string;
+  cursor?: string;
+}
+
+export interface AuditEventPage extends CollectionResponse<AuditEvent> {
+  next_cursor?: string | null;
+}
+
 export interface AuditEvent {
   id: number;
   occurred_at: string;

@@ -1479,6 +1479,7 @@ dependencies = [
 name = "heterocloud-cli"
 version = "0.1.120"
 dependencies = [
+ "chrono",
  "clap",
  "flate2",
  "futures-util",
