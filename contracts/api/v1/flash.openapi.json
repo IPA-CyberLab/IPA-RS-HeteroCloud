@@ -287,6 +287,145 @@
         ]
       }
     },
+    "/api/v1/organizations/{organization_id}/flash/services/{service_instance_id}/logs": {
+      "get": {
+        "summary": "List containers or read bounded workload logs",
+        "description": "Requires flash:GetLogs. Requests without pod list containers. With pod, returns at most 256 KiB of logs. Log filters require a pod.",
+        "parameters": [
+          {
+            "name": "organization_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "service_instance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "pod",
+            "in": "query",
+            "description": "Name from the container list. Required when reading logs.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "previous",
+            "in": "query",
+            "description": "Read the previous container for this pod.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "tail_lines",
+            "in": "query",
+            "description": "Maximum lines to return.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 500
+            }
+          },
+          {
+            "name": "since_time",
+            "in": "query",
+            "description": "Earliest timestamp to return, at whole-second precision.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Containers and optional log text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "pod",
+                    "previous",
+                    "text",
+                    "truncated"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "name",
+                          "phase",
+                          "ready"
+                        ],
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "phase": {
+                            "type": "string"
+                          },
+                          "ready": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "pod": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "previous": {
+                      "type": "boolean"
+                    },
+                    "text": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid pod or log filters"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Permission denied"
+          },
+          "404": {
+            "description": "Instance or pod not found"
+          },
+          "503": {
+            "description": "Flash provider unavailable"
+          }
+        }
+      }
+    },
     "/api/v1/owner/gpus": {
       "get": {
         "summary": "Synchronize and list physical GPU inventory for the owner console",

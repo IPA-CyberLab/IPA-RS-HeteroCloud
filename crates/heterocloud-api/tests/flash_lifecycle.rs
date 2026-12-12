@@ -310,6 +310,16 @@ async fn flash_stop_start_is_scoped_idempotent_and_preserves_configuration()
     assert_eq!(outbox_before, outbox_after);
     // Log access is distinct from both service updates and anonymous access.
     let log_path = format!("{path}/logs");
+    for query in [
+        "tail_lines=25",
+        "pod=flash-pod&tail_lines=501",
+        "pod=flash-pod&since_time=invalid",
+    ] {
+        let response = app(state.clone(), None)
+            .oneshot(Request::get(format!("{log_path}?{query}")).body(Body::empty())?)
+            .await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
     assert_eq!(
         app(state.clone(), None)
             .oneshot(Request::get(&log_path).body(Body::empty())?)

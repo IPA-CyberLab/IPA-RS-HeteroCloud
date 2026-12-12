@@ -1,6 +1,7 @@
 use std::{collections::HashSet, time::Duration};
 
 use axum::extract::ws::{Message as BrowserMessage, WebSocket};
+use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::{SinkExt, StreamExt, stream};
 use heterocloud_domain::{
     OrganizationId, PrincipalId, ProjectId, ServiceInstance, ServiceInstanceId, ServiceState,
@@ -21,6 +22,7 @@ use url::Url;
 const LIST_CONTAINERS_ACTION: &str = "flash.containers.list";
 const GET_LOGS_ACTION: &str = "flash.logs.get";
 const MAX_LOG_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_LOG_LINES: u16 = 500;
 const EXEC_ACTION: &str = "flash.exec";
 const STATUS_ACTION: &str = "flash.status.get";
 const LIVE_STATUS_BUDGET: Duration = Duration::from_secs(2);
@@ -35,6 +37,16 @@ const USAGE_LIST_BUDGET: Duration = Duration::from_secs(3);
 const MAX_USAGE_LIST_BYTES: usize = 4 * 1024 * 1024;
 
 pub type ProviderWebSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FlashLogsQuery {
+    pub pod: Option<String>,
+    #[serde(default)]
+    pub previous: bool,
+    pub tail_lines: Option<u16>,
+    pub since_time: Option<DateTime<Utc>>,
+}
 
 pub struct FlashProviderProxy {
     endpoint: Url,
@@ -248,11 +260,10 @@ impl FlashProviderProxy {
         Ok(response.json().await?)
     }
 
-    pub async fn get_logs(
+    pub(crate) async fn get_logs(
         &self,
         context: FlashProviderContext,
-        pod: Option<&str>,
-        previous: bool,
+        options: &FlashLogsQuery,
     ) -> Result<FlashLogs, FlashProviderError> {
         let signed = self.sign(&context, GET_LOGS_ACTION)?;
         let mut url = self.endpoint.join(&format!(
@@ -262,11 +273,20 @@ impl FlashProviderProxy {
         {
             let mut query = url.query_pairs_mut();
             query.append_pair("generation", &context.generation.to_string());
-            if let Some(pod) = pod {
+            if let Some(pod) = options.pod.as_deref() {
                 query.append_pair("pod", pod);
             }
-            if previous {
+            if options.previous {
                 query.append_pair("previous", "true");
+            }
+            if let Some(tail_lines) = options.tail_lines {
+                query.append_pair("tail_lines", &tail_lines.to_string());
+            }
+            if let Some(since_time) = options.since_time {
+                query.append_pair(
+                    "since_time",
+                    &since_time.to_rfc3339_opts(SecondsFormat::Secs, true),
+                );
             }
         }
         let mut response = self
@@ -290,10 +310,10 @@ impl FlashProviderProxy {
         }
         let logs: FlashLogs =
             serde_json::from_slice(&body).map_err(|_| FlashProviderError::InvalidLogs)?;
-        if logs.pod.as_deref() != pod
-            || logs.previous != previous
+        if logs.pod != options.pod
+            || logs.previous != options.previous
             || logs.items.len() > 4096
-            || (pod.is_some() != logs.text.is_some())
+            || (options.pod.is_some() != logs.text.is_some())
         {
             return Err(FlashProviderError::InvalidLogs);
         }
@@ -1096,10 +1116,13 @@ MC4CAQAwBQYDK2VwBCIEIG45L/crBYvUcHKXo1ZbNr3YBSD3wPhsGq7IKyuU2+ei\n\
         let body = json!({"items":[{"name":"flash-pod-1","phase":"Running","ready":true}],
             "pod":"flash-pod-1","previous":true,"text":"fixture log","truncated":false});
         let mock = mock_provider(StatusCode::OK, body.to_string(), Duration::ZERO).await?;
-        let logs = mock
-            .proxy
-            .get_logs(context, Some("flash-pod-1"), true)
-            .await?;
+        let options = super::FlashLogsQuery {
+            pod: Some("flash-pod-1".into()),
+            previous: true,
+            tail_lines: Some(25),
+            since_time: Some("2026-12-01T21:00:00+09:00".parse()?),
+        };
+        let logs = mock.proxy.get_logs(context, &options).await?;
         assert_eq!(logs.text.as_deref(), Some("fixture log"));
         {
             let requests = mock.requests.lock().map_err(|_| "request lock poisoned")?;
@@ -1111,7 +1134,9 @@ MC4CAQAwBQYDK2VwBCIEIG45L/crBYvUcHKXo1ZbNr3YBSD3wPhsGq7IKyuU2+ei\n\
             );
             assert_eq!(
                 uri.query(),
-                Some("generation=7&pod=flash-pod-1&previous=true")
+                Some(
+                    "generation=7&pod=flash-pod-1&previous=true&tail_lines=25&since_time=2026-12-01T12%3A00%3A00Z"
+                )
             );
             let token = headers
                 .get(http::header::AUTHORIZATION)
@@ -1134,7 +1159,14 @@ MC4CAQAwBQYDK2VwBCIEIG45L/crBYvUcHKXo1ZbNr3YBSD3wPhsGq7IKyuU2+ei\n\
         assert!(matches!(
             mismatch
                 .proxy
-                .get_logs(context, Some("foreign-pod"), true)
+                .get_logs(
+                    context,
+                    &super::FlashLogsQuery {
+                        pod: Some("foreign-pod".into()),
+                        previous: true,
+                        ..Default::default()
+                    }
+                )
                 .await,
             Err(super::FlashProviderError::InvalidLogs)
         ));
@@ -1145,10 +1177,7 @@ MC4CAQAwBQYDK2VwBCIEIG45L/crBYvUcHKXo1ZbNr3YBSD3wPhsGq7IKyuU2+ei\n\
         )
         .await?;
         assert!(matches!(
-            large
-                .proxy
-                .get_logs(context, Some("flash-pod-1"), true)
-                .await,
+            large.proxy.get_logs(context, &options).await,
             Err(super::FlashProviderError::InvalidLogs)
         ));
         Ok(())

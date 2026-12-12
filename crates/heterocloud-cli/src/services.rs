@@ -108,6 +108,12 @@ pub enum FlashCommand {
         /// Read the previous terminated container, if available.
         #[arg(long, requires = "pod")]
         previous: bool,
+        /// Maximum number of lines to read, from 1 to 500 (default 500).
+        #[arg(long, requires = "pod", value_parser = clap::value_parser!(u16).range(1..=500))]
+        tail_lines: Option<u16>,
+        /// Read logs since this RFC 3339 timestamp, at whole-second precision.
+        #[arg(long, requires = "pod")]
+        since_time: Option<DateTime<FixedOffset>>,
     },
     /// List immutable deployment history (without historical environment values).
     Revisions { id: Uuid },
@@ -1055,7 +1061,13 @@ pub(crate) async fn execute_flash(args: FlashArgs, settings: ApiSettings) -> Res
                 "SSH command dispatch failed".into(),
             ));
         }
-        FlashCommand::Logs { id, pod, previous } => {
+        FlashCommand::Logs {
+            id,
+            pod,
+            previous,
+            tail_lines,
+            since_time,
+        } => {
             let client = ApiClient::new(settings)?;
             let mut url = client
                 .endpoint
@@ -1069,6 +1081,16 @@ pub(crate) async fn execute_flash(args: FlashArgs, settings: ApiSettings) -> Res
             }
             if previous {
                 url.query_pairs_mut().append_pair("previous", "true");
+            }
+            if let Some(lines) = tail_lines {
+                url.query_pairs_mut()
+                    .append_pair("tail_lines", &lines.to_string());
+            }
+            if let Some(since) = since_time {
+                url.query_pairs_mut().append_pair(
+                    "since_time",
+                    &since.to_rfc3339_opts(SecondsFormat::Secs, true),
+                );
             }
             let value: Value = client.send_json(Method::GET, url, None::<&Value>).await?;
             println!("{}", serde_json::to_string_pretty(&value)?);
@@ -2356,13 +2378,15 @@ mod tests {
                     id,
                     pod: Some("pod-a".into()),
                     previous: true,
+                    tail_lines: Some(25),
+                    since_time: Some("2026-12-01T12:00:00+09:00".parse()?),
                 },
             },
             settings(&format!("http://{address}"), true),
         )
         .await?;
         let request = server.join().map_err(|_| "mock server panicked")??;
-        assert!(request.starts_with(&format!("GET /api/v1/organizations/{}/flash/services/{id}/logs?pod=pod-a&previous=true HTTP/1.1", Uuid::nil())));
+        assert!(request.starts_with(&format!("GET /api/v1/organizations/{}/flash/services/{id}/logs?pod=pod-a&previous=true&tail_lines=25&since_time=2026-12-01T12%3A00%3A00%2B09%3A00 HTTP/1.1", Uuid::nil())));
         assert!(
             request
                 .to_ascii_lowercase()

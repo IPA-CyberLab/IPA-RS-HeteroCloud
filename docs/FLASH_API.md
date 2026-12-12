@@ -152,13 +152,21 @@ live running replica counts.
 requires the service-scoped `flash:GetLogs` IAM action, independently of the
 interactive `flash:ExecInstance` permission. Without a `pod` parameter it lists
 containers belonging to the service; with `pod` it returns that workload's
-latest 500 lines, at most 256 KiB, and `previous=true` selects the previously
-terminated container. Responses disable caching. These are live Kubernetes
-logs: they can disappear when a pod is removed or its logs rotate; they are
-not a durable log archive, a monitoring service, or an alerting system.
-With the CLI, `heterocloud flash logs SERVICE_ID` lists containers, then
-`heterocloud flash logs SERVICE_ID --pod POD_NAME` reads one. Add `--previous`
-to request the previous terminated container.
+latest 500 lines by default, at most 256 KiB. With a pod selected, use
+`tail_lines` (1–500) to cap the number of lines, `since_time` (RFC 3339,
+whole-second precision) to set the earliest timestamp, and `previous=true` to
+read the previously terminated container. The console accepts the start time
+in the browser's local time zone. Responses disable caching. Live Kubernetes
+logs can disappear when a pod is removed or its logs rotate.
+
+```sh
+heterocloud flash logs SERVICE_ID
+heterocloud flash logs SERVICE_ID --pod POD_NAME --tail-lines 50 \
+  --since-time 2026-12-01T12:00:00Z
+```
+
+Add `--previous` to read the previous container. Upgrade the Flash provider
+before using the new filters through the management API.
 
 ## Weekly Runtime Quotas and Usage
 

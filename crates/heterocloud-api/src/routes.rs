@@ -6094,18 +6094,10 @@ async fn list_flash_containers(
     Ok(Json(containers))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FlashLogsQuery {
-    pod: Option<String>,
-    #[serde(default)]
-    previous: bool,
-}
-
 async fn get_flash_logs(
     State(state): State<Arc<AppState>>,
     Path((organization_id, service_instance_id)): Path<(Uuid, Uuid)>,
-    Query(query): Query<FlashLogsQuery>,
+    Query(query): Query<crate::flash_provider::FlashLogsQuery>,
     headers: HeaderMap,
     jar: CookieJar,
 ) -> Result<Response, ApiError> {
@@ -6113,9 +6105,22 @@ async fn get_flash_logs(
         .pod
         .as_deref()
         .is_some_and(|pod| !valid_kubernetes_name(pod))
-        || (query.previous && query.pod.is_none())
     {
         return Err(ApiError::BadRequest("pod is invalid".into()));
+    }
+    if query.pod.is_none()
+        && (query.previous || query.tail_lines.is_some() || query.since_time.is_some())
+    {
+        return Err(ApiError::BadRequest("log options require a pod".into()));
+    }
+    if query
+        .tail_lines
+        .is_some_and(|lines| !(1..=crate::flash_provider::MAX_LOG_LINES).contains(&lines))
+    {
+        return Err(ApiError::BadRequest(format!(
+            "tail_lines must be between 1 and {}",
+            crate::flash_provider::MAX_LOG_LINES,
+        )));
     }
     let actor = authenticated_actor(&state, &headers, &jar).await?;
     let authorization = authorize_actor(
@@ -6137,8 +6142,7 @@ async fn get_flash_logs(
     let logs = provider
         .get_logs(
             flash_provider_context(&instance, authorization.principal_id),
-            query.pod.as_deref(),
-            query.previous,
+            &query,
         )
         .await
         .map_err(flash_logs_provider_error)?;

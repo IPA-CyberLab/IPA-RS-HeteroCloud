@@ -25,6 +25,7 @@ import type {
   FlashService,
   FlashPlacementResult,
   FlashContainerList,
+  FlashLogFilters,
   FlashLogs,
   IamPolicy,
   InvitationResponse,
@@ -878,10 +879,13 @@ export class HeteroCloudApiClient {
           ),
           { signal },
         ),
-      getLogs: (organizationId: string, serviceId: string, pod?: string, previous?: boolean, signal?: AbortSignal) =>
+      getLogs: (
+        organizationId: string, serviceId: string, pod?: string, previous?: boolean,
+        signal?: AbortSignal, filters?: FlashLogFilters,
+      ) =>
         this.request<FlashLogs>(
           organizationPath(organizationId, `flash/services/${encodeURIComponent(serviceId)}/logs`) +
-            queryString({ pod, previous: previous ? "true" : undefined }),
+            queryString({ pod, previous: previous ? "true" : undefined, ...filters }),
           { signal, cache: "no-store" },
         ),
       execWebSocketUrl: (

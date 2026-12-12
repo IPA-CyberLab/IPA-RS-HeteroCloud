@@ -845,6 +845,11 @@ export interface FlashContainerList {
   items: FlashContainer[];
 }
 
+export interface FlashLogFilters {
+  tail_lines?: number;
+  since_time?: string;
+}
+
 export interface FlashLogs extends FlashContainerList {
   pod: string | null;
   previous: boolean;
