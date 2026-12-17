@@ -694,3 +694,46 @@ describe("load balancer authentication and task IAM", () => {
     expect(flashFormValidationError({...configured,endpointMode:"ip"})).toBeTruthy();
   });
 });
+
+describe("Flash間の公開ポート通信", () => {
+  const id = "00000000-0000-0000-0000-000000000007";
+  const input = {
+    ...defaultFlashServiceFormValue, projectId: "project-1", name: "server",
+    image: "registry.example.com/game:v1",
+  };
+
+  it("既存の未設定サービスを変更せず、編集した両方向のルールを復元する", () => {
+    expect(flashSpecFromForm(input).public_peers).toBeUndefined();
+    const publicPeers = {
+      ingress: {mode: "selected" as const, service_ids: [id]},
+      egress: {mode: "same_organization" as const},
+    };
+    const form = {...input, publicPeers};
+    expect(flashFormValidationError(form, defaultFlashQuotaLimits)).toBeNull();
+    const spec = flashSpecFromForm(form);
+    expect(spec.public_peers).toEqual(publicPeers);
+    const edited = flashFormFromService({
+      name: input.name,
+      project_id: input.projectId,
+      spec: {...spec, ports: spec.ports.map((port) => ({...port, service_port: 30000}))},
+    });
+    expect(edited.publicPeers).toEqual(publicPeers);
+    expect(flashSpecFromForm({...edited, publicPeers: {}}).public_peers).toEqual({});
+  });
+
+  it("指定サービスのみの選択には有効かつ一意なIDが必要", () => {
+    for (const service_ids of [[], ["invalid"], [id, id]]) {
+      const form = {...input, publicPeers: {egress: {mode: "selected" as const, service_ids}}};
+      expect(flashFormValidationError(form, defaultFlashQuotaLimits)).toContain("サービスID");
+    }
+  });
+
+  it("公開サービスの受信と送信を別々に表示する", () => {
+    render(<FormHarness initial={{publicPeers: {
+      egress: {mode: "selected", service_ids: [id]}, ingress: {mode: "all"},
+    }}} />);
+    expect(screen.getByText("公開Flashへの送信")).toBeInTheDocument();
+    expect(screen.getByText("他のFlashからの受信")).toBeInTheDocument();
+    expect(screen.getByText(id)).toBeInTheDocument();
+  });
+});

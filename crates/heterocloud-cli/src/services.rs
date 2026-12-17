@@ -79,8 +79,123 @@ pub struct FlashArgs {
     pub command: FlashCommand,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerMode {
+    Disabled,
+    #[value(alias = "same_organization")]
+    SameOrganization,
+    Selected,
+    All,
+}
+
+#[derive(Debug, Args)]
+pub struct PublicPeersArgs {
+    #[arg(value_name = "SERVICE_ID")]
+    id: Uuid,
+    /// Permit clients of this public TCP/UDP endpoint.
+    #[arg(long, value_enum)]
+    ingress: Option<PeerMode>,
+    /// Repeat for each client service in selected mode.
+    #[arg(long, requires = "ingress", value_delimiter = ',')]
+    ingress_service: Vec<Uuid>,
+    /// Permit connections to other public TCP/UDP endpoints.
+    #[arg(long, value_enum)]
+    egress: Option<PeerMode>,
+    /// Repeat for each server in selected mode.
+    #[arg(long, requires = "egress", value_delimiter = ',')]
+    egress_service: Vec<Uuid>,
+}
+
+fn public_peer_settings(spec: &Value) -> Value {
+    let rule = |key: &str| {
+        spec["public_peers"]
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| json!({"mode":"disabled"}))
+    };
+    json!({"ingress":rule("ingress"),"egress":rule("egress")})
+}
+
+impl PublicPeersArgs {
+    fn update(&self, spec: &Value, generation: i64) -> Result<Option<Value>, CliError> {
+        let mut peers = public_peer_settings(spec);
+        if self.ingress.is_none() && self.egress.is_none() {
+            return Ok(None);
+        }
+        for (key, mode, ids) in [
+            ("ingress", self.ingress, &self.ingress_service),
+            ("egress", self.egress, &self.egress_service),
+        ] {
+            let Some(mode) = mode else { continue };
+            let mut unique = std::collections::BTreeSet::new();
+            if (mode == PeerMode::Selected) == ids.is_empty()
+                || ids.len() > 64
+                || ids.iter().any(|id| id.is_nil() || !unique.insert(*id))
+            {
+                return Err(CliError::InvalidManifest(format!(
+                    "--{key} selected requires 1 to 64 distinct non-nil --{key}-service IDs. Omit IDs in other modes."
+                )));
+            }
+            peers[key] = json!({"mode":mode});
+            if !ids.is_empty() {
+                peers[key]["service_ids"] = json!(ids);
+            }
+        }
+        Ok(Some(
+            json!({"expected_generation":generation,"public_peers":peers}),
+        ))
+    }
+}
+
+async fn execute_public_peers(
+    args: PublicPeersArgs,
+    settings: ApiSettings,
+) -> Result<(), CliError> {
+    let format = settings.output;
+    let client = ApiClient::new(settings)?;
+    let kind = ServiceKind::Flash;
+    let mut service = client
+        .get(kind, args.id)
+        .await?
+        .ok_or_else(|| not_found(args.id))?;
+    ensure_provider(kind, &service)?;
+    if let Some(update) = args.update(&service.spec, service.generation)? {
+        service = serde_json::from_value(
+            client
+                .send_json(
+                    Method::PUT,
+                    client.service_url(kind, args.id)?,
+                    Some(&update),
+                )
+                .await?,
+        )?;
+        ensure_provider(kind, &service)?;
+    }
+    let peers = public_peer_settings(&service.spec);
+    match format {
+        ApiOutputFormat::Json => println!("{}", serde_json::to_string_pretty(&peers)?),
+        ApiOutputFormat::Table => {
+            for key in ["ingress", "egress"] {
+                let mode = peers[key]["mode"].as_str().unwrap_or("disabled");
+                let ids = peers[key]["service_ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                println!("{key}\t{mode}\t{ids}");
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Subcommand)]
 pub enum FlashCommand {
+    /// Show public Flash peer rules or change one or both directions.
+    PublicPeers(PublicPeersArgs),
     /// Open an SSH session to a Flash service using an assigned public key.
     Ssh {
         #[arg(value_name = "SERVICE_ID")]
@@ -1080,6 +1195,7 @@ pub(crate) async fn execute(
 
 pub(crate) async fn execute_flash(args: FlashArgs, settings: ApiSettings) -> Result<(), CliError> {
     let (id, stopped, no_wait, capacity_wait) = match args.command {
+        FlashCommand::PublicPeers(args) => return execute_public_peers(args, settings).await,
         FlashCommand::Preflight { id, file } => {
             let output = settings.output;
             let client = ApiClient::new(settings)?;
@@ -2214,6 +2330,42 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn public_peers_cli_preserves_the_other_direction() -> Result<(), Box<dyn std::error::Error>> {
+        use clap::Parser;
+        let id = Uuid::from_u128(10);
+        let target = Uuid::from_u128(11);
+        crate::Cli::try_parse_from([
+            "heterocloud",
+            "flash",
+            "public-peers",
+            &id.to_string(),
+            "--egress",
+            "selected",
+            "--egress-service",
+            &target.to_string(),
+        ])?;
+        let mut args = PublicPeersArgs {
+            id,
+            ingress: None,
+            ingress_service: vec![],
+            egress: Some(PeerMode::Selected),
+            egress_service: vec![target],
+        };
+        let prior = json!({"public_peers":{"ingress":{"mode":"same_organization"}}});
+        assert_eq!(
+            args.update(&prior, 4)?,
+            Some(
+                json!({"expected_generation":4,"public_peers":{"ingress":{"mode":"same_organization"},"egress":{"mode":"selected","service_ids":[target]}}})
+            )
+        );
+        args.egress_service.clear();
+        assert!(args.update(&prior, 4).is_err());
+        args.egress = None;
+        assert_eq!(args.update(&prior, 4)?, None);
+        Ok(())
+    }
 
     #[test]
     fn flash_lifecycle_commands_do_not_leak_to_other_providers() {

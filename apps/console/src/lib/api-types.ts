@@ -618,6 +618,16 @@ export interface FlashExposure {
 
 export type FlashEgressMode = "disabled" | "restricted" | "internet";
 
+export interface FlashPeerRule {
+  mode: "disabled" | "same_organization" | "selected" | "all";
+  service_ids?: string[];
+}
+
+export interface FlashPublicPeers {
+  ingress?: FlashPeerRule;
+  egress?: FlashPeerRule;
+}
+
 export interface FlashEgress {
   mode: FlashEgressMode;
   allow_same_organization: boolean;
@@ -652,6 +662,7 @@ export interface FlashServiceSpec {
   ports: FlashPort[];
   exposure: FlashExposure;
   egress?: FlashEgress;
+  public_peers?: FlashPublicPeers;
   network?: FlashVpcAttachment;
   env: Record<string, string>;
   secret_env?: Record<string, string>;

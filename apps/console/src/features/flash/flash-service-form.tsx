@@ -1,3 +1,4 @@
+import { PublicPeerFields, peerRuleError } from "./flash-public-peers";
 import { Alert, Button } from "@/components/ui";
 import { ColumnLayout } from "@/components/ui";
 import { FormField } from "@/components/ui";
@@ -22,6 +23,7 @@ import type {
   FlashGpuType,
   FlashLivenessCheck,
   FlashPlacementResult,
+  FlashPublicPeers,
   FlashPortInput,
   FlashPortProtocol,
   FlashQuotaLimits,
@@ -70,6 +72,7 @@ export interface FlashServiceFormValue {
   allowedSourceCidrs: string;
   deniedSourceCidrs: string;
   egressMode: FlashEgressMode;
+  publicPeers?: FlashPublicPeers;
   allowSameOrganization: boolean;
   vpcId?: string;
   securityGroups?: string;
@@ -540,6 +543,16 @@ export function flashFormValidationError(
   }
   const deniedDestinations = parseFlashDestinationCidrs(value.deniedDestinationCidrs);
   if (deniedDestinations.error) return `送信拒否先: ${deniedDestinations.error}`;
+  const peers = value.publicPeers;
+  const peerError = peerRuleError(peers?.egress) ?? peerRuleError(peers?.ingress);
+  if (peerError) return peerError;
+  if (peers?.ingress && peers.ingress.mode !== "disabled" &&
+      (value.exposureType !== "public" || value.endpointMode === "web" || !value.ports.length)) {
+    return "公開ポートへの受信を許可するにはTCPまたはUDPを公開してください。";
+  }
+  if (peers?.egress && peers.egress.mode !== "disabled" && value.egressMode === "disabled") {
+    return "公開Flashへの送信を許可するには外部ネットワークを有効にしてください。";
+  }
   return parseFlashEnvironment(value.environment).error;
 }
 
@@ -586,6 +599,7 @@ export function flashSpecFromForm(
       allowed_source_cidrs: parseFlashSourceCidrs(value.allowedSourceCidrs).cidrs,
       denied_source_cidrs: parseFlashSourceCidrs(value.deniedSourceCidrs).cidrs,
     },
+    ...(value.publicPeers ? { public_peers: value.publicPeers } : {}),
     egress: {
       mode: value.egressMode,
       allow_same_organization: value.vpcId ? false : value.allowSameOrganization,
@@ -673,6 +687,7 @@ export function flashFormFromService(
     vpcId: service.spec.network?.vpc_id,
     securityGroups: service.spec.network?.security_groups.join("\n") ?? "default",
     privateName: service.spec.network?.private_name ?? "",
+    publicPeers: service.spec.public_peers,
     egressMode: egress.mode,
     allowSameOrganization: egress.allow_same_organization,
     allowedDestinationCidrs: egress.allowed_destination_cidrs.join("\n"),
@@ -1185,6 +1200,8 @@ export function FlashServiceForm({
                   onChange({
                     ...value,
                     exposureType,
+                    publicPeers: exposureType === "internal" && value.publicPeers
+                      ? {...value.publicPeers, ingress: {mode: "disabled"}} : value.publicPeers,
                     endpointMode: exposureType === "internal" ? "ip" : value.endpointMode,
                     authenticationMode: exposureType === "internal" ? "none" : value.authenticationMode,
                     oidcClientSecret: exposureType === "internal" ? "" : value.oidcClientSecret,
@@ -1228,6 +1245,8 @@ export function FlashServiceForm({
                 onChange({
                   ...value,
                   endpointMode,
+                  publicPeers: endpointMode === "web" && value.publicPeers
+                    ? {...value.publicPeers, ingress: {mode: "disabled"}} : value.publicPeers,
                   authenticationMode: endpointMode === "web" ? value.authenticationMode : "none",
                   oidcClientSecret: endpointMode === "web" ? value.oidcClientSecret : "",
                   trafficMode: endpointMode !== "ip" ? "forwarded" : value.trafficMode,
@@ -1381,6 +1400,8 @@ export function FlashServiceForm({
                   onChange({
                     ...value,
                     egressMode,
+                    publicPeers: egressMode === "disabled" && value.publicPeers
+                      ? {...value.publicPeers, egress: {mode: "disabled"}} : value.publicPeers,
                     allowedDestinationCidrs:
                       egressMode === "restricted" ? value.allowedDestinationCidrs : "",
                     deniedDestinationCidrs:
@@ -1416,6 +1437,13 @@ export function FlashServiceForm({
             </FormField>
           </ColumnLayout>
         </SpaceBetween>
+        <PublicPeerFields
+          value={value.publicPeers}
+          onChange={(peers) => update("publicPeers", peers)}
+          canReceive={value.exposureType === "public" && value.endpointMode !== "web" && value.ports.length > 0}
+          canSend={value.egressMode !== "disabled"}
+          disabled={disabled}
+        />
         <FormField
           label="環境変数"
           description="名前と値を指定します。機密情報はシークレットから設定してください。"

@@ -225,6 +225,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/CancelFlashCapacityWait"
+                  },
+                  {
+                    "$ref": "#/components/schemas/UpdatePublicPeers"
                   }
                 ]
               }
@@ -2209,6 +2212,9 @@
                 "type": "null"
               }
             ]
+          },
+          "public_peers": {
+            "$ref": "#/components/schemas/FlashPublicPeers"
           }
         }
       },
@@ -3303,6 +3309,90 @@
           "cancel_capacity_wait_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "FlashPeerRule": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "same_organization",
+              "selected",
+              "all"
+            ]
+          },
+          "service_ids": {
+            "type": "array",
+            "uniqueItems": true,
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "not": {
+                "const": "00000000-0000-0000-0000-000000000000"
+              }
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "mode": {
+              "const": "selected"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "service_ids"
+          ],
+          "properties": {
+            "service_ids": {
+              "minItems": 1
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "service_ids": {
+              "maxItems": 0
+            }
+          }
+        }
+      },
+      "FlashPublicPeers": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ingress": {
+            "$ref": "#/components/schemas/FlashPeerRule"
+          },
+          "egress": {
+            "$ref": "#/components/schemas/FlashPeerRule"
+          }
+        },
+        "description": "Mutual, cluster-local grants for published TCP/UDP endpoints. Missing directions default to disabled. Ingress requires a public ip or load_balancer endpoint. Egress requires enabled outbound traffic. Omit public_peers on replacement to preserve the previous setting. Send {} to revoke both directions."
+      },
+      "UpdatePublicPeers": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_generation",
+          "public_peers"
+        ],
+        "properties": {
+          "expected_generation": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "public_peers": {
+            "$ref": "#/components/schemas/FlashPublicPeers"
           }
         }
       }

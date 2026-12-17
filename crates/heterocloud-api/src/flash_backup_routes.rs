@@ -208,6 +208,7 @@ pub(super) fn restored_spec(value: Value, id: Uuid) -> Result<FlashSpec, ApiErro
     spec.autoscaling = None;
     spec.task_role = None;
     spec.network = None;
+    spec.public_peers = None;
     spec.env.clear();
     spec.secret_env.clear();
     spec.secret_files.clear();

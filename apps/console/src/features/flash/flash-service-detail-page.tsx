@@ -1,3 +1,4 @@
+import { publicPeerLabel } from "./flash-public-peers";
 import { vpcsQueryOptions } from "@/lib/queries";
 import { Alert } from "@/components/ui";
 import { Box } from "@/components/ui";
@@ -407,6 +408,8 @@ export function FlashServiceDetailPage() {
               ),
             },
             { label: "外部ネットワーク", value: egressLabel },
+            { label: "公開Flashへの送信", value: publicPeerLabel(item.spec.public_peers?.egress) },
+            { label: "他のFlashからの受信", value: publicPeerLabel(item.spec.public_peers?.ingress) },
             {
               label: "同一組織のFlashサービス",
               value: egress.allow_same_organization ? "許可" : "拒否",

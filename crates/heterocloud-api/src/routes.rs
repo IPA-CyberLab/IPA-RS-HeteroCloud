@@ -4811,13 +4811,31 @@ struct CancelFlashCapacityWait {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdatePublicPeers {
+    expected_generation: i64,
+    public_peers: heterocloud_domain::FlashPublicPeers,
+}
+
+#[derive(Deserialize)]
 #[serde(untagged)]
 enum FlashServiceWrite {
-    Replace(Box<UpdateFlashService>),
+    Edit(FlashServiceEdit),
     Cancel(CancelFlashCapacityWait),
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum FlashServiceEdit {
+    Peers(UpdatePublicPeers),
+    Replace(Box<UpdateFlashService>),
+}
+
 fn prepare_flash_replacement(spec: &mut FlashSpec, prior: &FlashSpec) -> Result<(), ApiError> {
+    // Omission by older clients retains both grants. An explicit {} revokes them.
+    if spec.public_peers.is_none() {
+        spec.public_peers.clone_from(&prior.public_peers);
+    }
     if spec.ssh_enabled.is_none() {
         spec.ssh_enabled = prior.ssh_enabled;
     }
@@ -4975,17 +4993,16 @@ async fn update_flash_service(
     Json(write): Json<FlashServiceWrite>,
 ) -> Result<impl IntoResponse, ApiError> {
     let actor = authenticated_actor_mutation(&state, &headers, &jar).await?;
-    let mut request = match write {
-        FlashServiceWrite::Replace(request) => request,
+    let authorization = authorize_actor(
+        &state,
+        &actor,
+        OrganizationId(organization_id),
+        "flash:UpdateInstance",
+        &flash_service_resource(organization_id, service_instance_id),
+    )
+    .await?;
+    let edit = match write {
         FlashServiceWrite::Cancel(cancel) => {
-            let authorization = authorize_actor(
-                &state,
-                &actor,
-                OrganizationId(organization_id),
-                "flash:UpdateInstance",
-                &flash_service_resource(organization_id, service_instance_id),
-            )
-            .await?;
             let instance = state
                 .store
                 .cancel_flash_capacity_wait(
@@ -4998,10 +5015,27 @@ async fn update_flash_service(
                 .map_err(ApiError::from_store)?;
             return Ok((StatusCode::ACCEPTED, Json(instance)));
         }
+        FlashServiceWrite::Edit(edit) => edit,
     };
-    let wait = query.wait(&actor)?;
     let existing = flash_service(&state, organization_id, service_instance_id).await?;
     let prior: FlashSpec = serde_json::from_value(existing.spec).map_err(|_| ApiError::Internal)?;
+    let peers_only = matches!(&edit, FlashServiceEdit::Peers(_));
+    let mut request = match edit {
+        FlashServiceEdit::Replace(request) => request,
+        FlashServiceEdit::Peers(peers) => {
+            if peers.expected_generation != existing.generation {
+                return Err(ApiError::Conflict);
+            }
+            let mut spec = prior.clone();
+            spec.public_peers = Some(peers.public_peers);
+            Box::new(UpdateFlashService {
+                name: existing.name.clone(),
+                project_id: None,
+                spec,
+            })
+        }
+    };
+    let wait = query.wait(&actor)?;
     validate_name(&request.name)?;
     prepare_flash_replacement(&mut request.spec, &prior)?;
     authorize_vpc_attachment(&state, &actor, organization_id, &request.spec).await?;
@@ -5009,14 +5043,6 @@ async fn update_flash_service(
     if request.spec.gpu_type.is_some() {
         sync_gpu_catalog_from_provider(&state).await?;
     }
-    let authorization = authorize_actor(
-        &state,
-        &actor,
-        OrganizationId(organization_id),
-        "flash:UpdateInstance",
-        &flash_service_resource(organization_id, service_instance_id),
-    )
-    .await?;
     let attached_secrets = request
         .spec
         .effective_secret_env()
@@ -5062,7 +5088,7 @@ async fn update_flash_service(
             project_id,
             &request.name,
             spec,
-            (check_placement || wait.is_some()).then_some(existing.generation),
+            (peers_only || check_placement || wait.is_some()).then_some(existing.generation),
             wait,
         )
         .await
@@ -8547,7 +8573,8 @@ mod tests {
     use crate::syouyu_provider::{SyouyuProviderCredential, SyouyuProviderPermissions};
 
     #[test]
-    fn audit_query_validates_filters_and_preserves_cursor_precision() {
+    fn audit_query_validates_filters_and_preserves_cursor_precision()
+    -> Result<(), Box<dyn std::error::Error>> {
         let cursor = "2026-01-02T00:00:00.123456+00:00,9007199254740993";
         let query_string = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("cursor", cursor)
@@ -8557,12 +8584,12 @@ mod tests {
             .append_pair("principal_id", "00000000-0000-4000-8000-000000000001")
             .append_pair("resource", "hc:resource/example+test")
             .finish();
-        let uri = format!("/audit-events?{query_string}").parse().unwrap();
+        let uri = format!("/audit-events?{query_string}").parse()?;
         let axum::extract::Query(query) =
-            axum::extract::Query::<super::AuditQuery>::try_from_uri(&uri).unwrap();
-        let filter = query.into_filter().unwrap();
+            axum::extract::Query::<super::AuditQuery>::try_from_uri(&uri)?;
+        let filter = query.into_filter()?;
         assert_eq!(
-            filter.start_time.unwrap().to_rfc3339(),
+            filter.start_time.ok_or("missing start time")?.to_rfc3339(),
             "2026-01-01T00:00:00+00:00"
         );
         assert_eq!(filter.action.as_deref(), Some("flash:UpdateInstance"));
@@ -8572,10 +8599,10 @@ mod tests {
             Some(Uuid::from_u128(0x00000000_0000_4000_8000_000000000001))
         );
         assert_eq!(filter.resource.as_deref(), Some("hc:resource/example+test"));
-        let (timestamp, id) = filter.before.unwrap();
+        let (timestamp, id) = filter.before.ok_or("missing cursor")?;
         assert_eq!(format!("{},{id}", timestamp.to_rfc3339()), cursor);
 
-        let timestamp = "2026-01-02T00:00:00Z".parse().unwrap();
+        let timestamp = "2026-01-02T00:00:00Z".parse()?;
         for query in [
             super::AuditQuery {
                 cursor: Some("invalid".into()),
@@ -8593,6 +8620,7 @@ mod tests {
         ] {
             assert!(matches!(query.into_filter(), Err(ApiError::BadRequest(_))));
         }
+        Ok(())
     }
 
     #[test]
@@ -8890,6 +8918,7 @@ mod tests {
                 denied_source_cidrs: Vec::new(),
             },
             egress: FlashEgress::default(),
+            public_peers: None,
             network: None,
             env: Default::default(),
             secret_files: Default::default(),
@@ -8899,6 +8928,49 @@ mod tests {
             metadata: Default::default(),
         };
         assert!(validate_flash_spec(&spec).is_ok());
+    }
+
+    #[test]
+    fn flash_public_peers_are_optional_preserved_and_revocable()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../../../examples/cli/flash.json"))?;
+        manifest["spec"]["egress"]["mode"] = json!("internet");
+        let legacy: super::CreateFlashService = serde_json::from_value(manifest.clone())?;
+        let client = Uuid::from_u128(12);
+        let peers = json!({"ingress":{"mode":"selected","service_ids":[client]},"egress":{"mode":"same_organization"}});
+        manifest["spec"]["public_peers"] = peers.clone();
+        let create: super::CreateFlashService = serde_json::from_value(manifest.clone())?;
+        validate_flash_spec(&create.spec)?;
+        let mut edit = legacy.spec;
+        super::prepare_flash_replacement(&mut edit, &create.spec)?;
+        assert_eq!(serde_json::to_value(&edit)?["public_peers"], peers);
+        let command = serde_json::from_value::<super::FlashServiceWrite>(
+            json!({"expected_generation":4,"public_peers":{}}),
+        )?;
+        let super::FlashServiceWrite::Edit(super::FlashServiceEdit::Peers(update)) = command else {
+            return Err("wrong update variant".into());
+        };
+        edit.public_peers = Some(update.public_peers);
+        super::prepare_flash_replacement(&mut edit, &create.spec)?;
+        assert_eq!(
+            serde_json::to_value(&edit)?["public_peers"]["ingress"]["mode"],
+            "disabled"
+        );
+        for invalid in [
+            json!({"mode":"selected"}),
+            json!({"mode":"selected","service_ids":[Uuid::nil()]}),
+            json!({"mode":"selected","service_ids":[client,client]}),
+            json!({"mode":"all","service_ids":[client]}),
+        ] {
+            manifest["spec"]["public_peers"]["ingress"] = invalid;
+            let create: super::CreateFlashService = serde_json::from_value(manifest.clone())?;
+            assert!(validate_flash_spec(&create.spec).is_err());
+        }
+        let mut invalid = create.spec;
+        invalid.egress.mode = heterocloud_domain::FlashEgressMode::Disabled;
+        assert!(validate_flash_spec(&invalid).is_err());
+        Ok(())
     }
 
     #[test]
