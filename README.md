@@ -170,7 +170,7 @@ weekly CPU/memory/GPU runtime metering, cost-management views, and the scoped
 OpenAPI schema are documented in [Flash API](docs/FLASH_API.md).
 
 Terraform users can manage the same resources with the separate
-[`IPA-CyberLab/terraform-provider-heterocloud`](https://github.com/IPA-CyberLab/terraform-provider-heterocloud)
+[`IPA-CyberLab/IPA-RS-HeteroCloud-Terraform-Provider`](https://github.com/IPA-CyberLab/IPA-RS-HeteroCloud-Terraform-Provider)
 provider.
 
 To exercise every CLI subcommand against isolated API and DNS command fixtures:
